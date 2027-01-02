@@ -36,12 +36,15 @@ type generator struct {
 	shared, optional bool
 	// importsShared says that the code for an API uses a type of that package.
 	importsShared bool
+	// sharedParts are the parts of those files that are schemas of their own in a document of OpenAPI 3.0, and that a type of
+	// that package has in it. They get a type here only if one of the API's own types uses them.
+	sharedParts map[string]bool
 }
 
 func newGenerator(doc *openapi.Document) *generator {
 	g := &generator{
 		doc: doc, names: map[string]openapi.Place{}, decls: map[string]string{}, enums: map[string]*openapi.Schema{}, holds: map[string][]string{},
-		types: map[string]bool{}, defs: newSchemas(), code: map[string]string{}, routes: map[string]string{},
+		types: map[string]bool{}, sharedParts: map[string]bool{}, defs: newSchemas(), code: map[string]string{}, routes: map[string]string{},
 	}
 	for _, name := range []string{"Calls", "New"} {
 		g.names[name] = openapi.Place{}
@@ -242,7 +245,14 @@ func (g *generator) named(ref string) string {
 func (g *generator) sharedType(s *openapi.Schema) {
 	g.checkDefault(s)
 	if s.Ref != "" {
-		g.named(s.Ref)
+		if _, hasFile := g.doc.Shared[s.Ref]; hasFile {
+			g.named(s.Ref)
+		} else if !g.sharedParts[s.Ref] {
+			part := g.doc.Schemas[s.Ref]
+			g.sharedParts[s.Ref] = true
+			g.defs[schemaDef+s.Ref] = jsonSchema(part)
+			g.sharedType(part)
+		}
 		return
 	}
 	if s.Items != nil {

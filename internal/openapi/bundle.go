@@ -118,7 +118,7 @@ func (r *reader) bundle() {
 	if r.published {
 		return
 	}
-	c := &copier{r: r, files: map[string]*node{}, names: map[string]string{}}
+	c := &copier{r: r, files: map[string]*node{}, names: map[string]string{}, added: map[string]bool{}}
 	var inside []*node
 	r.eachRef(r.root, objectFields, func(owner, ref *node) {
 		if strings.HasPrefix(ref.text, "#") {
@@ -168,7 +168,8 @@ func (r *reader) bundle() {
 			c.failed = true
 			continue
 		}
-		c.add(schemas, name, file, c.copy(r.shared[file].root, file))
+		r.sharedNames[name] = schemaName(file)
+		c.add(schemas, name, c.copy(r.shared[file].root, file))
 	}
 	for i := 0; i < len(c.parts) && !c.failed; i++ { // one can use another, which is then added here
 		p := c.parts[i]
@@ -177,11 +178,11 @@ func (r *reader) bundle() {
 			c.failed = true
 			continue
 		}
-		c.add(schemas, p.name, p.file, c.copy(p.root, p.file))
+		c.add(schemas, p.name, c.copy(p.root, p.file))
 	}
 	for _, ref := range inside {
 		name, _, _ := strings.Cut(strings.TrimPrefix(ref.text, componentRef), "/")
-		if file := r.sharedNames[name]; strings.HasPrefix(ref.text, componentRef) && file != "" && !own[name] {
+		if strings.HasPrefix(ref.text, componentRef) && c.added[name] && !own[name] {
 			r.report(ref, RuleReference, fmt.Sprintf("there is nothing at %q in this file", ref.text), "rdk puts a schema there only in what the API publishes: name its file in "+schemasDir+"/ with the $ref")
 		}
 	}
@@ -209,6 +210,7 @@ type copier struct {
 	files  map[string]*node // the ones in use
 	names  map[string]string
 	parts  []copiedPart
+	added  map[string]bool // the names that the copies have
 	failed bool
 }
 
@@ -231,9 +233,9 @@ func (c *copier) part(file, place string, root *node) string {
 var notInName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
 // add puts a copy in the document.
-func (c *copier) add(schemas *node, name, file string, copied *node) {
+func (c *copier) add(schemas *node, name string, copied *node) {
 	_ = schemas.addField(name, schemas.line, copied) // the name is free
-	c.r.sharedNames[name] = schemaName(file)
+	c.added[name] = true
 }
 
 // use notes that the document needs a file, and what that needs.
@@ -543,7 +545,9 @@ type Lint struct {
 
 func (r *reader) lint(raw []byte) *Lint {
 	var places []byte
-	sum := func(raw []byte, file string) { places = fmt.Appendf(places, "sha256 %x %s\n", sha256.Sum256(raw), file) }
+	sum := func(raw []byte, file string) {
+		places = fmt.Appendf(places, "sha256 %x %s\n", sha256.Sum256(raw), file)
+	}
 	sum(raw, r.file)
 	for _, file := range r.sharedFiles {
 		sum(r.shared[file].raw, file)
