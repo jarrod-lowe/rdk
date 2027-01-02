@@ -435,8 +435,7 @@ func processor(r *reader, at place) {
 }
 
 var (
-	goType     = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*$`)
-	schemaName = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+	goType = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*$`)
 	// resultField is a use of one field of a step's result.
 	resultField = regexp.MustCompile(`\$states\.result\.([A-Za-z_][A-Za-z0-9_]*)`)
 	// invokeFields is what AWS gives for a call of a function, in which Payload has what the function returned.
@@ -538,8 +537,8 @@ func (r *reader) typeRef(p place, word string) (ref schema.TypeRef, there bool) 
 		return schema.TypeRef{Type: name}, true
 	case !named.there():
 		return schema.TypeRef{}, false
-	case named.node.Kind != openapi.Text || !schemaName.MatchString(named.node.Text):
-		r.wrong(RuleFunction, named, word+schemaEnd+" has to be the name of a schema", "write that of its file in "+schema.SchemasDir+"/, without .yaml, such as erase-job")
+	case named.node.Kind != openapi.Text || !schema.IsSchemaName(named.node.Text):
+		r.wrong(RuleFunction, named, word+schemaEnd+" has to be the name of a schema", "write that of its file in "+schema.SchemasDir+"/, without .yaml, such as erase-job, or of another repository's with its source first, such as mailer/erase-job")
 	default:
 		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path, Function: function, Back: word == outputWord})
 		return schema.TypeRef{Schema: named.node.Text}, true

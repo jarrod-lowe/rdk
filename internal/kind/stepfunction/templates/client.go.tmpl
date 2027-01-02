@@ -11,8 +11,8 @@ import (
 {{if .Types}}
 	answers "{{.Answers}}"
 {{- end}}
-{{- with .Schemas}}
-	"{{.}}"
+{{- range .Schemas}}
+	{{.}}
 {{- end}}
 	runtime "{{.Runtime}}"
 )

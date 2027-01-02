@@ -458,21 +458,16 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 			data.Inputs = append(data.Inputs, m.Go(handlerAlias))
 		}
 		ofSchema := func(m schema.TypeRef) bool { return m.Schema != "" }
-		if slices.ContainsFunc(data.Messages, ofSchema) {
-			inputImports = append(inputImports, schemasImport(ctx))
-		}
+		inputImports = append(inputImports, schemaImports(ctx, data.Messages...)...)
 		if !slices.ContainsFunc(data.Messages, func(m schema.TypeRef) bool { return !ofSchema(m) }) {
 			inputImports = inputImports[1:]
 		}
 	} else if input.AWS != "" {
 		inputImports = []string{events}
 	} else if input.Schema != "" {
-		inputImports = []string{schemasImport(ctx)}
+		inputImports = schemaImports(ctx, input)
 	}
-	var ofBoth string // the import of the schemas if the input or the output is one
-	if d.In.Schema || d.Out.Schema {
-		ofBoth = schemasImport(ctx)
-	}
+	ofBoth := schemaImports(ctx, input, output)
 	type file struct {
 		emit       func(string, []byte) error
 		path, tmpl string
@@ -482,7 +477,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 		{out.Managed, path.Join(dir, "main_test.go"), "limited_main_test.go.tmpl", append([]string{own}, inputImports...)},
 		{out.Managed, path.Join(dir, limitsPackage, "limits.go"), "limits.go.tmpl", []string{managed(limitsDir)}},
 	}
-	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events, ofBoth}
+	mainImports := append([]string{managed(runtimeDir), managed(limitsDir), own, handler, events}, ofBoth...)
 	if len(ctx.Callers) > 0 {
 		called := data
 		called.Methods = methodsFor(ctx.Callers)
@@ -496,7 +491,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 	} else {
 		files = append(files,
 			file{out.Managed, path.Join(dir, "main.go"), "limited_main.go.tmpl", mainImports},
-			file{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events, ofBoth}})
+			file{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", append([]string{own, events}, ofBoth...)})
 	}
 	for _, f := range files {
 		data.Imports = sorted(slices.DeleteFunc(f.imports, func(i string) bool { return i == "" }))

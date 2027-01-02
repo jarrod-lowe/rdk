@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalschemas"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaluserpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -64,6 +65,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	externalapi.New(),
 	externaluserpool.New(),
 	externalpolicies.New(),
+	externalschemas.New(),
 	userpool.New(),
 	deploytests.New(),
 	scheduledtests.New(),

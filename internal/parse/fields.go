@@ -254,8 +254,8 @@ func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 		return schema.TypeRef{}, bad("takes only a type of your own, and not AWS's %q", s)
 	}
 	if key == "schema" {
-		if !identifierPattern.MatchString(s) {
-			return schema.TypeRef{}, bad("schema %q cannot be the name of one: it is that of a file in "+schema.SchemasDir+"/, without .yaml", s)
+		if !schema.IsSchemaName(s) {
+			return schema.TypeRef{}, bad("schema %q cannot be the name of one: it is that of a file in "+schema.SchemasDir+"/, without .yaml, with the name of its external-schemas and a / before it if it is of another repository", s)
 		}
 		return schema.TypeRef{Schema: s}, nil
 	}

@@ -1,0 +1,4 @@
+kind: lambda
+name: may-listen
+description: Decides who may listen
+data_classification: protected

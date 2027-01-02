@@ -68,7 +68,9 @@ func (m methodData) Reader() string { return reader(m.Type) }
 
 func reader(t schema.TypeRef) string {
 	if t.Schema != "" {
-		return "schema" + schema.GoName(t.Schema)
+		// The package's name ends where the schema's begins, with a capital letter, so no two schemas have the same.
+		source, own := schema.SplitSchema(t.Schema)
+		return schema.SchemaPackage(source) + schema.GoName(own)
 	}
 	return "read" + t.Type
 }
@@ -79,8 +81,8 @@ type functionData struct {
 	// The import paths of rdk-managed/queue, of the user's package, and of the function's limits
 	// and their runtime. The last two are empty for a function without limits.
 	Runtime, Handler, Limits, LimitsRuntime string
-	// Schemas is the import path of the project's schemas, if the queues have any.
-	Schemas string
+	// Schemas is the imports of the types of the schemas that the queues have.
+	Schemas []string
 }
 
 // GenerateCalls makes the package with which the function's main hands each message to a method
@@ -122,6 +124,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		Own, Several bool
 	}{functionData: f}
 	done := map[string]bool{}
+	var types []schema.TypeRef
 	for _, attrs := range callers {
 		name, _ := attrs["name"].(string)
 		if done[name] { // a caller is one schema, and a queue can have several
@@ -147,8 +150,8 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		for i, m := range methods {
 			of := f
 			if m.message.Schema != "" {
-				of.Schemas = managed(schema.SchemasDir)
-				data.Schemas = of.Schemas
+				of.Schemas = schema.SchemaImports(managed(), m.message)
+				types = append(types, m.message)
 			} else {
 				data.Own = true
 			}
@@ -171,6 +174,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		data.Several = data.Several || len(methods) > 1
 		data.Queues = append(data.Queues, q)
 	}
+	data.Schemas = schema.SchemaImports(managed(), types...)
 	b, err := render("queues.go.tmpl", data)
 	if err != nil {
 		return err

@@ -4,10 +4,8 @@
 package sharedpolicies
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"path"
 	"regexp"
@@ -16,9 +14,9 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
-	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -26,56 +24,14 @@ import (
 )
 
 // RecordFile is the name of the record, beside the copies.
-const RecordFile = "record.json"
+const RecordFile = gitsource.RecordFile
 
 // Record says what the copies are copies of.
-type Record struct {
-	Repository string            `json:"repository"`
-	Version    string            `json:"version"`
-	Commit     string            `json:"commit"`
-	Files      map[string]string `json:"files"` // the SHA-256 of each, by its name
-}
+type Record = gitsource.Record
 
 // NewRecord is the record of files that were in a source.
 func NewRecord(source externalpolicies.Source, commit string, files map[string][]byte) Record {
-	r := Record{Repository: source.URL, Version: source.Version, Commit: commit, Files: map[string]string{}}
-	for name, raw := range files {
-		r.Files[name] = hash(raw)
-	}
-	return r
-}
-
-// hash is of the file with Git's line endings, as Git can check it out with others.
-func hash(raw []byte) string { return manifest.Hash(manifest.LF(raw)) }
-
-// Bytes is the file.
-func (r Record) Bytes() []byte {
-	out, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		panic(err) // unreachable: it is only texts
-	}
-	return append(out, '\n')
-}
-
-// ReadRecord reads the record of the definition with a name.
-func ReadRecord(store repofs.Store, name string) (Record, error) {
-	raw, err := store.ReadFile(schema.FetchedPath(name, RecordFile))
-	if err != nil {
-		return Record{}, err
-	}
-	var r Record
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return Record{}, errors.New("it is not a record that rdk fetch wrote")
-	}
-	for file := range r.Files {
-		if !ValidName(file) {
-			return Record{}, fmt.Errorf("it names %q, which no copy is called", file)
-		}
-	}
-	if len(r.Files) == 0 {
-		return Record{}, errors.New("it names no copies")
-	}
-	return r, nil
+	return gitsource.NewRecord(source, commit, files)
 }
 
 var nameRE = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z._-]{0,99}\.yaml$`)
@@ -84,15 +40,8 @@ var nameRE = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z._-]{0,99}\.yaml$`)
 // everywhere, and is the same in any file system.
 func ValidName(name string) bool { return nameRE.MatchString(name) }
 
-// Names is the files that the record of a definition says there are, and the record itself.
-// There are none if it cannot be read.
-func Names(store repofs.Store, name string) []string {
-	r, err := ReadRecord(store, name)
-	if err != nil {
-		return nil
-	}
-	return append(slices.Sorted(maps.Keys(r.Files)), RecordFile)
-}
+// instead is what to do in place of an edit of a copy.
+const instead = "To have another value here, give it in a policy in rdk/. To change it for everyone, change it in the source, and take its new version"
 
 // Read gives each definition of external-policies its policies, from the copies. It says what is
 // wrong with them: every copy has to be there, of the version that the definition names, and as
@@ -104,7 +53,7 @@ func Read(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []di
 		if d.Kind != externalpolicies.Name {
 			continue
 		}
-		files, wrong := read(store, d)
+		files, wrong := gitsource.Read(store, d.Name, d.File, externalpolicies.FromAttrs(d.Attrs), ValidName, instead)
 		if len(wrong) == 0 {
 			out[i].Shared, wrong = Parse(parse.Source{Name: d.Name, Version: externalpolicies.FromAttrs(d.Attrs).Version}, schema.FetchedPath(d.Name, ""), files)
 			for i := range wrong {
@@ -115,51 +64,6 @@ func Read(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []di
 		ds = append(ds, wrong...)
 	}
 	return out, ds
-}
-
-// read reads the copies of one definition, and compares them with the record.
-func read(store repofs.Store, d parse.Definition) (map[string][]byte, []diag.Diagnostic) {
-	source := externalpolicies.FromAttrs(d.Attrs)
-	record := schema.FetchedPath(d.Name, RecordFile)
-	fetch := "run rdk fetch " + d.Name
-	r, err := ReadRecord(store, d.Name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, []diag.Diagnostic{{Code: diag.CodeFetchedMissing, File: d.File, Field: externalpolicies.VersionField,
-			Summary: fmt.Sprintf("there is no %s, the record of the copies of %s that rdk works with", record, source),
-			Hint:    fetch + ", and commit the files that it writes"}}
-	}
-	if err != nil {
-		return nil, []diag.Diagnostic{{Code: diag.CodeFetchedUnusable, File: d.File, Field: externalpolicies.VersionField,
-			Summary: fmt.Sprintf("cannot read %s: %v", record, err),
-			Hint:    fetch + ", which writes it again"}}
-	}
-	if r.Repository != source.URL || r.Version != source.Version {
-		return nil, []diag.Diagnostic{{Code: diag.CodeFetchedOtherVersion, File: d.File, Field: externalpolicies.VersionField,
-			Summary: fmt.Sprintf("the copies in %s/ are of %s, and the definition asks for %s", schema.FetchedPath(d.Name, ""), quoted(r.Repository+" at "+r.Version), source),
-			Hint:    fetch + ", look at what it says has changed, and commit the files that it writes"}}
-	}
-	files := map[string][]byte{}
-	var ds []diag.Diagnostic
-	for _, name := range slices.Sorted(maps.Keys(r.Files)) {
-		file := schema.FetchedPath(d.Name, name)
-		raw, err := store.ReadFile(file)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeFetchedMissing, File: d.File, Field: externalpolicies.VersionField,
-				Summary: fmt.Sprintf("there is no %s, which is one of the copies of %s", file, source),
-				Hint:    fetch + ", and commit the files that it writes"})
-		case err != nil:
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeFetchedUnusable, File: d.File, Field: externalpolicies.VersionField,
-				Summary: fmt.Sprintf("cannot read %s: %v", file, err),
-				Hint:    "check that it is a file, and not a directory or a link, and that you may read it"})
-		case hash(raw) != r.Files[name]:
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeFetchedEdited, File: file,
-				Summary: fmt.Sprintf("it was changed after rdk fetch copied it from %s", source),
-				Hint:    fetch + ", which writes it again. To have another value here, give it in a policy in rdk/. To change it for everyone, change it in the source, and take its new version"})
-		}
-		files[name] = raw
-	}
-	return files, ds
 }
 
 // Parse reads the policies of a source from its files, by their names, and checks them by
@@ -197,7 +101,7 @@ func Parse(from parse.Source, dir string, files map[string][]byte) ([]parse.Defi
 	}
 	ds = slices.Concat(settings.CheckShared(out), classification.CheckShared(out), classification.CheckSharedSchemaRules(out))
 	for i := range ds {
-		ds[i].Summary, ds[i].Hint = quoted(ds[i].Summary), quoted(ds[i].Hint)
+		ds[i].Summary, ds[i].Hint = gitsource.Quoted(ds[i].Summary), gitsource.Quoted(ds[i].Hint)
 	}
 	return out, ds
 }
@@ -213,26 +117,12 @@ func refused(file string, err error) []diag.Diagnostic {
 	}
 	var d *diag.Error
 	if !errors.As(err, &d) {
-		return []diag.Diagnostic{{Code: diag.CodeFetchedUnusable, File: file, Summary: quoted(err.Error()), Hint: "correct the file"}}
+		return []diag.Diagnostic{{Code: diag.CodeFetchedUnusable, File: file, Summary: gitsource.Quoted(err.Error()), Hint: "correct the file"}}
 	}
 	says := d.Summary
 	if d.Cause != nil {
 		cause, _, _ := strings.Cut(d.Cause.Error(), "\n") // the rest shows the file
 		says += ": " + cause
 	}
-	return []diag.Diagnostic{{Code: d.Code, File: file, Field: d.Field, Summary: quoted(says), Hint: quoted(d.Hint)}}
-}
-
-// quoted is text that can be somebody else's: short, and in printable ASCII.
-func quoted(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < ' ' || r > '~' {
-			return ' '
-		}
-		return r
-	}, s)
-	if len(s) > 400 {
-		s = s[:400] + "..."
-	}
-	return s
+	return []diag.Diagnostic{{Code: d.Code, File: file, Field: d.Field, Summary: gitsource.Quoted(says), Hint: gitsource.Quoted(d.Hint)}}
 }

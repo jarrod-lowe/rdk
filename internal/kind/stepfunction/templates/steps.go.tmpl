@@ -8,8 +8,8 @@ import (
 {{if .Own}}
 	userhandler "{{.Handler}}"
 {{- end}}
-{{- with .Schemas}}
-	"{{.}}"
+{{- range .Schemas}}
+	{{.}}
 {{- end}}
 	"{{.Runtime}}"
 )

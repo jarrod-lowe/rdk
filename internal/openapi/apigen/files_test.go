@@ -29,7 +29,7 @@ func withFiles(t *testing.T, document, function string, schemas map[string]strin
 	out := map[string]string{}
 	for dir, f := range map[string]func() ([]File, error){
 		"rdk-managed/httpapi/":              Runtime,
-		"rdk-managed/schemas/":              func() ([]File, error) { return Schemas(shared) },
+		"rdk-managed/schemas/":              func() ([]File, error) { return Schemas(shared, SharedPackage, "schemas") },
 		"rdk-managed/api/" + function + "/": func() ([]File, error) { return Package(doc, function, o) },
 		"handlers/" + function + "/":        func() ([]File, error) { return Seeds(doc, function, o) },
 	} {

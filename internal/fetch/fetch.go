@@ -1,6 +1,6 @@
 // Package fetch keeps the copies in rdk-fetched/ of files that are somewhere else (DD-48). What a
-// definition wants, and how a file is checked, is its kind's to say (kind.Fetcher). The policies of
-// another repository (DD-79) are in shared.go: nobody knows their files before they are there. It is the one
+// definition wants, and how a file is checked, is its kind's to say (kind.Fetcher). The policies and
+// the schemas of another repository (DD-79, DD-89) are in shared.go: nobody knows their files before they are there. It is the one
 // part of rdk that asks a network for what a definition names: rdk apply only reads the copies.
 package fetch
 
@@ -18,8 +18,8 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/kind"
-	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -33,7 +33,7 @@ const atOnce = 4
 type Report struct {
 	Warnings []diag.Diagnostic
 	// Files says what happened to each copy that is not as it was, sorted, and after each shared policy
-	// which of its values are not.
+	// or schema which of its values are not.
 	Files []diag.Diagnostic
 	Done  diag.Diagnostic
 }
@@ -127,7 +127,7 @@ func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (R
 }
 
 // Check compares the copies with the files as they are now, and writes nothing. The error is for a
-// change to what the project uses, and for a shared policy that is not as the source has it at its tag.
+// change to what the project uses, and for a shared policy or schema that is not as the source has it at its tag.
 // Anything else is a warning, as is a file that could not be got:
 // the other project's server is not this one's to keep up.
 func Check(ctx context.Context, store repofs.Store, get Getter, names []string) (Report, error) {
@@ -242,7 +242,8 @@ func wanted(store repofs.Store, names []string) ([]parse.Definition, []item, []s
 		kinds[d.Name] = d.Kind
 		k, _ := kind.Lookup(d.Kind)
 		f, ok := k.(kind.Fetcher)
-		if !ok && d.Kind != externalpolicies.Name {
+		from, takes := contents[d.Kind]
+		if !ok && !takes {
 			continue
 		}
 		known = append(known, d.Name)
@@ -250,7 +251,7 @@ func wanted(store repofs.Store, names []string) ([]parse.Definition, []item, []s
 			continue
 		}
 		if !ok {
-			sources = append(sources, source{def: d, Source: externalpolicies.FromAttrs(d.Attrs)})
+			sources = append(sources, source{d, gitsource.FromAttrs(d.Attrs), from})
 			continue
 		}
 		for _, file := range f.Fetches(d.Attrs) {

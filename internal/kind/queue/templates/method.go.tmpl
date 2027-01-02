@@ -6,8 +6,8 @@ import (
 	"{{.Limits}}"
 {{- end}}
 	"{{.Runtime}}"
-{{- with .Schemas}}
-	"{{.}}"
+{{- range .Schemas}}
+	{{.}}
 {{- end}}
 )
 

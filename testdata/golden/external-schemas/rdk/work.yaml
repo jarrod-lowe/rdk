@@ -1,0 +1,8 @@
+# Two schemas of the mailer, and one of this project's own, told apart by the type in each.
+kind: queue
+name: work
+description: Emails to index, and to take out of the index
+data_classification: protected
+connections:
+  indexer:
+    - schemas: [mailer/index-job, mailer/email-moved, remove-job]

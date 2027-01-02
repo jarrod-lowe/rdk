@@ -1,0 +1,7 @@
+kind: stepfunction
+name: move-mailbox
+description: Moves everything of a mailbox
+data_classification: protected
+steps: workflows/move-mailbox.yaml
+connections:
+  mover: [{}]

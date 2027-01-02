@@ -23,6 +23,12 @@ func TestClassifiedSchemasEndToEnd(t *testing.T) {
 	buildAndUse(t, "classified-schemas", usesClassified)
 }
 
+// The schemas of another repository are types of a package of their own, which work beside those of the project itself.
+func TestExternalSchemasEndToEnd(t *testing.T) {
+	t.Parallel()
+	buildAndUse(t, "external-schemas", usesExternalSchemas)
+}
+
 // buildAndUse applies a golden project, and runs the checks and the tests of its code with the given test in it.
 func buildAndUse(t *testing.T, name, use string) {
 	t.Helper()
@@ -286,6 +292,88 @@ func TestNothingElseChanges(t *testing.T) {
 	}
 	if home := (schemas.Address{Country: "NZ"}); home != (schemas.Address{Country: "NZ"}) {
 		t.Error("two that are the same are not equal")
+	}
+}
+`
+
+const usesExternalSchemas = `package use
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+
+	"example.com/golden/rdk-managed/queue"
+	"example.com/golden/rdk-managed/schemas"
+	mailerschemas "example.com/golden/rdk-managed/schemas/mailer"
+)
+
+// The two schemas that name mailbox have one type for it, and an optional one is a pointer.
+func TestTheyShareTheStructInside(t *testing.T) {
+	box := mailerschemas.Mailbox{AccountId: "a-1"}
+	job, err := mailerschemas.NewIndexJob(mailerschemas.IndexJob{EmailId: "e-1", Mailbox: box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := mailerschemas.NewEmailMoved(mailerschemas.EmailMoved{EmailId: "e-1", From: &job.Mailbox, To: box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		of   any
+		want string
+	}{
+		{job, "{\"emailId\":\"e-1\",\"mailbox\":{\"accountId\":\"a-1\"},\"type\":\"index-job\"}"},
+		{moved, "{\"emailId\":\"e-1\",\"from\":{\"accountId\":\"a-1\"},\"to\":{\"accountId\":\"a-1\"},\"type\":\"email-moved\"}"},
+	} {
+		text, err := json.Marshal(tt.of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want any
+		if err := errors.Join(json.Unmarshal(text, &got), json.Unmarshal([]byte(tt.want), &want)); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %s, want %s", text, tt.want)
+		}
+	}
+}
+
+func TestTheClassificationsOfTheSourceAreInTheTypes(t *testing.T) {
+	for field, want := range map[string]string{"_": "protected", "AccountId": "internal", "Address": "protected"} {
+		f, _ := reflect.TypeOf(mailerschemas.Mailbox{}).FieldByName(field)
+		if got := f.Tag.Get("data_classification"); got != want {
+			t.Errorf("%s is %q, want %q", field, got, want)
+		}
+	}
+}
+
+// A function with methods for schemas of both places gets each message in the method for it.
+type both struct{ got []string }
+
+func (b *both) index(_ context.Context, m queue.Message[mailerschemas.IndexJob]) error {
+	b.got = append(b.got, "index "+m.Body.Mailbox.AccountId)
+	return nil
+}
+
+func (b *both) remove(_ context.Context, m queue.Message[schemas.RemoveJob]) error {
+	b.got = append(b.got, "remove "+m.Body.EmailId)
+	return nil
+}
+
+func TestThoseOfTheSourceAndOfTheProjectAreDifferentTypes(t *testing.T) {
+	b := &both{}
+	if err := b.index(t.Context(), queue.Message[mailerschemas.IndexJob]{Body: mailerschemas.IndexJob{Mailbox: mailerschemas.Mailbox{AccountId: "a-1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.remove(t.Context(), queue.Message[schemas.RemoveJob]{Body: schemas.RemoveJob{EmailId: "e-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"index a-1", "remove e-1"}; !reflect.DeepEqual(b.got, want) {
+		t.Errorf("got %v, want %v", b.got, want)
 	}
 }
 `

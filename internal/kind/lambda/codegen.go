@@ -133,9 +133,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	// scope, whatever the definition is called.
 	handlerImport := handlerAlias + ` "` + path.Join(ctx.ModulePath, "handlers", name) + `"`
 	base := []string{runtimeImport}
-	if d.In.Schema || d.Out.Schema {
-		base = append(base, schemasImport(ctx))
-	}
+	base = append(base, schemaImports(ctx, in, output)...)
 	if awsImport != "" {
 		awsImport = strconv.Quote(awsImport)
 		base = append(base, awsImport)
@@ -219,9 +217,9 @@ func ShareBuild(ctx emit.Context, out emit.Emitter) error {
 	return emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires)
 }
 
-// schemasImport imports the types of the project's schemas.
-func schemasImport(ctx emit.Context) string {
-	return strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir))
+// schemaImports is the imports of the schemas among some types.
+func schemaImports(ctx emit.Context, types ...schema.TypeRef) []string {
+	return schema.SchemaImports(path.Join(ctx.ModulePath, "rdk-managed"), types...)
 }
 
 // callerImport imports the package that the kind which calls the function makes for it.

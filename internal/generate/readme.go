@@ -12,8 +12,10 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalschemas"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -659,6 +661,27 @@ func sharedPoliciesSection(defs []parse.Definition, given settings.Table) string
 	for _, r := range replaced {
 		b.WriteString(fmt.Sprintf("- %s of %s, where the type is %s: %s from %s, in place of %s from %s\n", codeSpan(r.Setting), codeSpan(r.Policy), codeSpan(r.Type),
 			codeSpan(schema.ValueText(r.Own.Value)), codeSpan(r.Own.Source.Path("rdk")), codeSpan(schema.ValueText(r.Shared.Value)), codeSpan(r.Shared.Source.Path("rdk"))))
+	}
+	return b.String()
+}
+
+// sharedSchemasSection lists the repositories that this one takes schemas from (DD-89). Without any there is no section.
+func sharedSchemasSection(defs []parse.Definition) string {
+	defs = slices.DeleteFunc(slices.Clone(defs), func(d parse.Definition) bool { return d.Kind != externalschemas.Name })
+	if len(defs) == 0 {
+		return ""
+	}
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Schemas of other repositories\n\n")
+	b.WriteString("`rdk fetch` copies the version that a definition names to `" + schema.FetchedDir + "/`, and `rdk apply` makes the Go types\n")
+	b.WriteString("from the copies. Do not edit them. A definition names one of these schemas with the source first, as in\n")
+	b.WriteString("`" + defs[0].Name + "/<schema>`.\n\n")
+	for _, d := range defs {
+		source := gitsource.FromAttrs(d.Attrs)
+		description, _ := d.Attrs["description"].(string)
+		b.WriteString(fmt.Sprintf("- %s: %s\n  - Version %s of %s\n  - The types are in %s, in the package %s\n", codeSpan(d.Name), escapeNewlines(escapeMarkdown(description)),
+			codeSpan(source.Version), codeSpan(source.URL), codeSpan("rdk-managed/"+schema.SchemasDir+"/"+d.Name), codeSpan(schema.SchemaPackage(d.Name))))
 	}
 	return b.String()
 }

@@ -9,7 +9,7 @@ plans every pull request and deploys when it is merged.
 rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
-rdk's too: `rdk fetch` keeps copies of other projects' documents and policies there. The code in
+rdk's too: `rdk fetch` keeps copies of other projects' documents, policies and schemas there. The code in
 `handlers/`, `typescript/`, `deploy-tests/`, `scheduled-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
@@ -506,7 +506,7 @@ So `{ dev: 3 }` in `rdk/` and a shared `{ default: 30, prod: 365 }` make 3 for `
   for a private repository it only warns that it did not look. `rdk fetch --check` does the same on your own computer, with your login of `gh`.
 - **The weekly run opens an issue when a source has a newer version,** with the steps to take it, and closes it when you have. There is one
   issue for all sources. For a private repository it only warns, in the run, that it cannot look. If you remove your last
-  `external-policies`, close the issue yourself.
+  `external-policies`, close the issue yourself. [Schemas of other repositories](#use-the-schemas-of-another-repository) are in the same issue.
 - **A repository can always choose something else,** or remove its source. rdk does not hold it to the shared policies.
 
 To make such a source, run `rdk init` in a new repository, add policies to `rdk/`, and push a tag of the form `v1.2.0`. `rdk apply` checks
@@ -2737,7 +2737,7 @@ properties:
 | The document of an API | [`$ref: ../schemas/address.yaml`](#use-a-schema-in-an-apis-document), wherever a schema can be |
 | A step of a step function | `x-rdk-input-schema: erase-job` and `x-rdk-output-schema: erased`, in place of `x-rdk-input` and `x-rdk-output` |
 
-On a connection it is always a list. A schedule's and a table's event have exactly one.
+On a connection it is always a list. A schedule's and a table's event have exactly one. All but an API's document can also name [a schema of another repository](#use-the-schemas-of-another-repository), such as `warehouse/parcel-sent`.
 
 - **What sends has to name a schema that the queue's function takes.** Otherwise `rdk apply` names both. This also holds for an event that reaches the queue over a bus, where the queue's connection to the bus doesn't name the schema again.
 - **If only one side names a schema, nothing is compared.** Nothing warns you, unless [a policy asks for it](#find-what-has-no-schema).
@@ -2757,6 +2757,7 @@ On a connection it is always a list. A schedule's and a table's event have exact
 If your project [classifies its data](#classify-your-data), a schema can say which of the classifications it has, with `x-rdk-data-classification`. So can each field. Both are optional. This is `schemas/contact.yaml`:
 
 ```yaml
+$schema: https://json-schema.org/draft/2020-12/schema
 description: A person who wrote to us
 x-rdk-data-classification: protected
 type: object
@@ -2931,6 +2932,42 @@ The Go type of `home` is then `schemas.Address`, the one that a queue has. So a 
 - **You can give it a name of your own,** with `Home: { $ref: ../schemas/address.yaml }` in `components.schemas`. In Go, `Home` is then another name for `schemas.Address`.
 - **The code check `openapi` looks at the schema too,** by the same rules as for the rest of the document. So it needs examples, and in a request limits and `additionalProperties: false`. The check names the schema's file and line. It reads a copy that `rdk apply` makes, so after a change run `rdk apply` first. It tells you if you forgot.
 - **One thing is refused:** a field with a `default` in an object with `maxProperties`, as the default could be one field too many.
+
+### Use the schemas of another repository
+
+If a repository on github.com sends you something, or gets something from you, use its schemas in place of a copy by hand. They are in its own `schemas/`. You need a definition for it, here `rdk/warehouse.yaml`:
+
+```yaml
+kind: external-schemas
+name: warehouse
+description: What the warehouse tells us
+repository: https://github.com/acme/warehouse
+version: v1.2.0
+```
+
+1. **Run `rdk fetch`.** It writes copies of the schemas to `rdk-fetched/warehouse/`, with a record of what they are copies of.
+2. **Name a schema with the name of the definition first,** wherever [the table](#say-where-a-schema-is-used) lets you name one, but for an API's document. This is a part of a queue:
+
+   ```yaml
+   connections:
+     parcels:
+       - schemas: [warehouse/parcel-sent, parcel-lost]
+   ```
+
+3. **Run `rdk apply`,** which makes the Go types from the copies, and never uses the network.
+4. Commit all of it.
+
+The types are in a package of their own, `rdk-managed/schemas/warehouse`. Its name is `warehouseschemas`, so the type is `warehouseschemas.ParcelSent`. The names of methods have the source in them: for the queue `tracking`, `TrackingWarehouseParcelSent`.
+
+To take a new version, change `version` and do the same again. `rdk fetch` lists each rule in a schema that was added, changed or removed, such as `properties.weight.type`. It doesn't list a new description, title or example. Code that no longer fits doesn't compile.
+
+- **The other repository needs no setting for this,** only a tag of the form `v1.2.0`. It doesn't have to use rdk, if its files in `schemas/` follow [the same rules](#describe-data-once-with-a-schema). Other files and directories there are passed over. If one schema is wrong, `rdk fetch` writes nothing.
+- **A tag should never move.** A schema that changes so that older messages no longer fit should get a new major version. rdk does not check that.
+- **Its schemas can name each other with `$ref`,** and nothing else. Yours can't name one of them with `$ref`, and neither can an API's document.
+- **If a schema there says [which data it has](#say-which-data-is-in-a-schema), and your project has classifications,** the names have to be yours too. Otherwise `rdk apply` stops. In a project without classifications they change nothing but the tags in Go.
+- **Do not edit the copies.** `rdk apply` stops if one was changed, or if `version` was changed without `rdk fetch`.
+- **The pipeline looks at the source as it does for [shared policies](#share-policies-between-repositories).** On a pull request it fails if the copies are not what the tag has. Each week it opens an issue if there is a newer version. For a private repository it only warns that it cannot look.
+- **The copies are committed,** so in a public repository everyone can read them.
 
 ## Let people log in
 

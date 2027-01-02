@@ -10,8 +10,10 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalschemas"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -19,6 +21,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schemas"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
+	"github.com/jarrod-lowe/rdk/internal/sharedschemas"
 )
 
 // readFetched reads the copies that rdk fetch keeps of files that are somewhere else, and puts
@@ -67,6 +70,14 @@ func readFetched(store repofs.Store, defs []parse.Definition) ([]parse.Definitio
 	return out, ds
 }
 
+// loadSchemas reads the project's own schemas, and those that it takes from other repositories. Without those that are missing
+// or not as rdk fetch wrote them, nothing says what the others lack.
+func loadSchemas(store repofs.Store, defs []parse.Definition) (schemas.Set, []diag.Diagnostic) {
+	sources, ds := sharedschemas.Read(store, defs)
+	set, more := schemas.Load(store, sources...)
+	return set, append(ds, more...)
+}
+
 // withUses gives each definition whose addresses depend on what connects to it the settings of those
 // connections (kind.UsedReader), and each whose own connections matter what those say, before the names
 // are made. Whatever is wrong with them, the resolver
@@ -94,11 +105,11 @@ func withUses(defs []parse.Definition) []parse.Definition {
 
 // Unwanted lists the copies that no definition wants, sorted. Each copy is a file in a directory of
 // rdk-fetched/ with the name of a definition: anything else there is the user's. shared is the files
-// that each definition of external-policies has, by its name.
+// that each definition of external-policies or of external-schemas has, by its name.
 func Unwanted(store repofs.Store, defs []parse.Definition, shared func(name string) []string) ([]string, error) {
 	wanted := map[string]bool{}
 	for _, d := range defs {
-		if d.Kind == externalpolicies.Name {
+		if d.Kind == externalpolicies.Name || d.Kind == externalschemas.Name {
 			for _, file := range shared(d.Name) {
 				wanted[schema.FetchedPath(d.Name, file)] = true
 			}
@@ -138,7 +149,9 @@ func Unwanted(store repofs.Store, defs []parse.Definition, shared func(name stri
 }
 
 func unwantedWarnings(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	files, err := Unwanted(store, defs, func(name string) []string { return sharedpolicies.Names(store, name) })
+	files, err := Unwanted(store, defs, func(name string) []string {
+		return append(gitsource.Names(store, name, sharedpolicies.ValidName), sharedschemas.Names(store, name)...)
+	})
 	if err != nil {
 		return []diag.Diagnostic{{Code: diag.CodeFetchedUnwanted, File: schema.FetchedDir,
 			Summary: fmt.Sprintf("could not look for copies that no definition wants: %v", err),
@@ -157,7 +170,7 @@ func unwantedWarnings(store repofs.Store, defs []parse.Definition) []diag.Diagno
 // fetch: they say what of a copy the project uses. The error is all that rdk apply would say of
 // the copies and the connections.
 func Uses(store repofs.Store, defs []parse.Definition) (map[string][]map[string]any, error) {
-	set, schemaDiags := schemas.Load(store)
+	set, schemaDiags := loadSchemas(store, defs)
 	defs, wrong := readDocuments(store, defs, set, connect.Error(schemaDiags) == nil)
 	defs, missing := readFetched(store, defs)
 	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {

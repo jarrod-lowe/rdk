@@ -1,0 +1,12 @@
+kind: live-updates
+name: live
+description: Tells open pages what moved
+data_classification: protected
+user_pool: people
+scope: api
+function: may-listen
+channels:
+  moved:
+    description: Emails that moved in one account
+    values: [account]
+    message: { schema: mailer/email-moved }

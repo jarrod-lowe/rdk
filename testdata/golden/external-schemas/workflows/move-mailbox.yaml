@@ -1,0 +1,9 @@
+StartAt: MoveFiles
+States:
+  MoveFiles:
+    Type: Task
+    Comment: Moves the files of a mailbox
+    x-rdk-function: mover
+    x-rdk-input-schema: mailer/mailbox
+    x-rdk-output-schema: imported
+    End: true
