@@ -67,6 +67,16 @@ func New(name string, about schema.Kind) Kind {
 		block[0].Description = f.Description + " " + block[0].Description
 		k.blocks, k.forAll = append(k.blocks, block[0]), append(k.forAll, f.Name)
 	}
+	if len(about.Findings) > 0 {
+		var levels []schema.Field
+		for _, f := range about.Findings {
+			f.Description += fmt.Sprintf(" The default is %v.", f.RdkDefault)
+			levels = append(levels, f)
+		}
+		k.blocks = append(k.blocks, schema.Field{Name: FindingsField, Type: schema.ObjectType, Fields: levels,
+			Description: "How strict rdk is about each " + about.Name + ": for each finding, whether it is an error, a warning, or nothing at all (ignore).",
+			Example:     "{ " + levels[0].Name + ": " + levels[0].Example + " }"})
+	}
 	return k
 }
 

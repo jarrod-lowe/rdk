@@ -1,0 +1,33 @@
+kind: dynamodb-table
+name: orders
+description: Orders, and what is asked about them
+data_classification: protected
+connections:
+  events:
+    - event: action-requested
+      schemas: [action-requested]
+      filter:
+        new:
+          SK: [{ starts_with: "ACTION#" }]
+      reshape:
+        actionId: ${new.actionId}
+        kind: ${new.kind}
+    - event: order-placed
+      schemas: [order-placed]
+      filter:
+        new:
+          SK: [{ starts_with: "ORDER#" }]
+      reshape:
+        orderId: ${new.orderId}
+        delivery:
+          country: ${new.delivery.country}
+          city: ${new.delivery.city}
+        lines: [{ sku: "${new.sku}", count: 1 }]
+    - event: order-paid # not shared, and so neither is its schema
+      schemas: [order-paid]
+      on: [changed]
+      filter:
+        new:
+          paid: [true]
+      reshape:
+        orderId: ${new.orderId}

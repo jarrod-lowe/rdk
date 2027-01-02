@@ -1,0 +1,5 @@
+# Nobody outside the project may subscribe to this one.
+kind: event-bus
+name: private
+description: What only this project hears of
+data_classification: protected

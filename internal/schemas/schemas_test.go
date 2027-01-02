@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -301,5 +302,46 @@ func TestLoadRefusesWhatASourceHas(t *testing.T) {
 		if ds[0].Code != diag.CodeFetchedUnusable || !strings.HasPrefix(ds[0].File, "rdk-fetched/mailer/") || !strings.Contains(text, tt.says) || !strings.Contains(text, "take another version of mailer") || strings.Contains(text, "\x1b") {
 			t.Errorf("%s: %+v", name, ds[0])
 		}
+	}
+}
+
+// Other projects get the schemas of events in one file, which has the source's name in front of a schema's.
+func TestBundledHasTheSchemasOfSourcesToo(t *testing.T) {
+	t.Parallel()
+	const mine = "description: An order\ntype: object\nproperties: { to: { $ref: address.yaml } }\n"
+	storeOf := func(files map[string]string) repofs.Store {
+		store := repofs.NewMem()
+		for name, text := range files {
+			store.Files()["schemas/"+name] = []byte(text)
+		}
+		return store
+	}
+	files := map[string]string{"order.yaml": mine, "address.yaml": "description: A\ntype: string\n"}
+	set, ds := Load(storeOf(files), other{"my-mailer", map[string]string{"order.yaml": mine, "address.yaml": "description: A\ntype: integer\n", "unused.yaml": "description: A\ntype: string\n"}})
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	got, err := set.Bundled([]string{"order", "my-mailer/order"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"order": `"$ref":"#/$defs/address"`, "address": `"string"`,
+		"my-mailer-order": `"$ref":"#/$defs/my-mailer-address"`, "my-mailer-address": `"integer"`,
+	} {
+		if !strings.Contains(string(got[name]), want) {
+			t.Errorf("%s: %s, want %s", name, got[name], want)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("got %d schemas: %v", len(got), got)
+	}
+
+	files["my-mailer-order.yaml"] = mine
+	set, _ = Load(storeOf(files), other{"my-mailer", map[string]string{"order.yaml": "description: A\ntype: string\n"}})
+	_, err = set.Bundled([]string{"my-mailer-order", "my-mailer/order"})
+	var wrong *diag.Error
+	if !errors.As(err, &wrong) || wrong.Diagnostic.Code != diag.CodeSchemaName || wrong.Diagnostic.File != "schemas/my-mailer-order.yaml" {
+		t.Errorf("two with one name: %v", err)
 	}
 }

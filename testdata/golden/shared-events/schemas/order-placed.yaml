@@ -1,0 +1,15 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A customer placed an order
+type: object
+required: [orderId]
+properties:
+  orderId: { $ref: identifier.yaml }
+  delivery: { $ref: address.yaml }
+  lines:
+    type: array
+    items:
+      type: object
+      required: [sku, count]
+      properties:
+        sku: { $ref: identifier.yaml }
+        count: { type: integer }

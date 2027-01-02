@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "project": "core",
+  "bus": "events",
+  "events": {
+    "action-requested": {
+      "data_classification": "internal",
+      "fields": {
+        "actionId": {},
+        "kind": {}
+      },
+      "schema": {
+        "$ref": "#/$defs/action-requested"
+      }
+    },
+    "order-placed": {
+      "data_classification": "protected",
+      "fields": {
+        "delivery": {
+          "fields": {
+            "city": {},
+            "country": {}
+          }
+        },
+        "lines": {
+          "items": [
+            {
+              "fields": {
+                "count": {},
+                "sku": {}
+              }
+            }
+          ]
+        },
+        "orderId": {}
+      },
+      "schema": {
+        "$ref": "#/$defs/order-placed"
+      }
+    }
+  },
+  "$defs": {
+    "action-requested": {
+      "description": "Someone asked for something to be done with an order",
+      "type": "object",
+      "required": [
+        "actionId",
+        "kind"
+      ],
+      "properties": {
+        "actionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "kind": {
+          "type": "string"
+        }
+      }
+    },
+    "address": {
+      "description": "Where an order goes, without the name or the street",
+      "type": "object",
+      "required": [
+        "country"
+      ],
+      "properties": {
+        "country": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        }
+      }
+    },
+    "identifier": {
+      "description": "An ID that core gave something",
+      "type": "string",
+      "maxLength": 64
+    },
+    "order-placed": {
+      "description": "A customer placed an order",
+      "type": "object",
+      "required": [
+        "orderId"
+      ],
+      "properties": {
+        "orderId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "delivery": {
+          "$ref": "#/$defs/address"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "sku",
+              "count"
+            ],
+            "properties": {
+              "sku": {
+                "$ref": "#/$defs/identifier"
+              },
+              "count": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

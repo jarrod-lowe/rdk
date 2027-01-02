@@ -5,6 +5,8 @@
 package emit
 
 import (
+	"encoding/json"
+
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -34,6 +36,8 @@ type Context struct {
 	Schemas map[string][]byte
 	// ToldApart finds what tells messages of several schemas apart: a field, and its value in each, as text.
 	ToldApart func(schemas []string) (field string, values []string, ok bool)
+	// Bundled is the named schemas, and all that they refer to, for $defs at the top of a JSON file that other projects read.
+	Bundled func(names []string) (map[string]json.RawMessage, error)
 	// Classification is that of the definition's data, or policy.Unclassified. It is empty in a project
 	// with no data classifications.
 	Classification string

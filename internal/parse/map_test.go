@@ -32,6 +32,9 @@ var mapFields = []schema.Field{
 	{Name: "lists", Type: schema.MapType, Description: "names by name", Example: "{ api: [url] }",
 		Item: &schema.Field{Type: schema.ListType, Unique: true, NotEmpty: true, Description: "l", Example: "[url]",
 			Item: &schema.Field{Type: schema.StringType, Pattern: `^[a-z]+$`, PatternHint: "letters", Description: "i", Example: "url"}}},
+	{Name: "tags", Type: schema.MapType, ByType: true, Description: "lists, each of which can be by type", Example: "{ a: [x] }",
+		Item: &schema.Field{Type: schema.ListType, NotEmpty: true, Unique: true, Description: "l", Example: "[x]",
+			Item: &schema.Field{Type: schema.StringType, MaxLen: 3, Description: "i", Example: "x"}}},
 	{Name: "apps", Type: schema.MapType, Description: "lists, or by type", Example: "{ web: { back: [a] } }",
 		Item: &schema.Field{Type: schema.ObjectType, Description: "a", Example: "{ back: [a] }", Fields: []schema.Field{
 			{Name: "back", Type: schema.ListType, Required: true, ByType: true, Unique: true, NotEmpty: true, MaxItems: 2, Description: "b", Example: "[a]",
@@ -184,6 +187,26 @@ func TestListsByType(t *testing.T) {
 	}
 	if !reflect.DeepEqual(attrs["apps"], want) {
 		t.Errorf("apps = %#v, want %#v", attrs["apps"], want)
+	}
+}
+
+// The items of a map can be lists, and each of those by type.
+func TestAMapOfListsByType(t *testing.T) {
+	attrs, err := validateFake(t, mapFields, "tags: { a: [x], b: { default: [x, y], prod: [z] } }\n")
+	if want := map[string]any{"a": []string{"x"}, "b": schema.ByType{"default": []string{"x", "y"}, "prod": []string{"z"}}}; err != nil || !reflect.DeepEqual(attrs["tags"], want) {
+		t.Errorf("tags = %#v, %v, want %#v", attrs["tags"], err, want)
+	}
+	for doc, want := range map[string][2]string{
+		"tags: { a: x }":                {diag.CodeFieldNotList, "tags.a"},
+		"tags: { a: { prod: x } }":      {diag.CodeFieldNotList, "tags.a.prod"},
+		"tags: { a: { prod: [] } }":     {diag.CodeEmptyField, "tags.a.prod"},
+		"tags: { a: { prod: [x, x] } }": {diag.CodeListDuplicate, "tags.a.prod[1]"},
+		"tags: { a: { prod: [xxxx] } }": {diag.CodeStringTooLong, "tags.a.prod[0]"},
+	} {
+		_, err := validateFake(t, mapFields, doc+"\n")
+		if d := diagOf(t, err); d.Code != want[0] || d.Field != want[1] {
+			t.Errorf("%s: %+v, want %v", doc, d, want)
+		}
 	}
 }
 

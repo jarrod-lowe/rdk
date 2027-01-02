@@ -140,6 +140,30 @@ func checkListeners(defs []parse.Definition, lookup func(string) (kind.Kind, boo
 	return ds
 }
 
+// checkPermissions checks that something sends each event that a bus lets other projects have (DD-91).
+func checkPermissions(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	on := EventsOn(defs, lookup)
+	for _, d := range defs {
+		k, _ := lookup(d.Kind)
+		s, ok := k.(kind.EventSharer)
+		if !ok {
+			continue
+		}
+		for _, p := range s.SubscribePermissions(d.Attrs) {
+			for i, name := range p.Events {
+				if slices.ContainsFunc(on[d.Name], func(e SentEvent) bool { return e.Name == name }) || triesToSend(defs, lookup, d.Name, name) {
+					continue // what tries to has an error of its own
+				}
+				at := fmt.Sprintf("%s[%d]", p.At(events.EventsField), i)
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeEventUnknown, File: d.File, Field: at,
+					Summary: fmt.Sprintf("%q shares the event %q, and nothing sends that to the bus %q", at, name, d.Name), Hint: hintEvents(name, d.Name, on[d.Name])})
+			}
+		}
+	}
+	return ds
+}
+
 // triesToSend reports whether a definition has a connection that would send the event, if it were right.
 func triesToSend(defs []parse.Definition, lookup func(string) (kind.Kind, bool), bus, name string) bool {
 	return slices.ContainsFunc(defs, func(d parse.Definition) bool {

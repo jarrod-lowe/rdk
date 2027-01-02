@@ -2,7 +2,8 @@
 # apply.sh <environment>: applies one environment with the S3 backend. First it gets the settings
 # of the web apps, and checks them (app-settings.sh), undoes what a rollout that died left (canary.sh), and makes each version of a
 # function that an earlier apply left out (versions.sh). It saves a plan,
-# checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
+# checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), puts right what AWS refused an earlier deployment
+# (refused-changes.sh), and applies that same plan. Then it replaces the first
 # secrets of the test logins that Terraform made (replace-secrets.sh), gives callers the new versions of functions (canary.sh), deletes old versions of functions (versions.sh), publishes the web
 # apps that have a bucket, with those same settings (publish.sh), and warns about each secret
 # that nobody has given a value yet (check-secrets.sh).
@@ -71,6 +72,9 @@ stopped=0
 "$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1
+refused=0
+"$here/refused-changes.sh" "$name" "$plan_json" || refused=$?
+[ "$refused" -eq 0 ] || [ "$refused" -eq 3 ] || exit 1
 settings_changes "$plan_json"
 # AWS makes and deletes one subscriber of an event bus at a time, and refuses the others. Where it only makes some, Terraform
 # does them in an order. Not where it deletes some beside another change, so then it does one thing at a time. That is also so
@@ -92,6 +96,10 @@ run_terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-time
 replaced=0
 "$here/replace-secrets.sh" "$name" || replaced=$?
 [ "$applied" -eq 0 ] || exit "$applied"
+# 3: AWS did not have what Terraform took for the old one, so nothing says that it has the new one now.
+if [ "$refused" -eq 3 ]; then
+  terraform -chdir="$tf" show -json | "$here/refused-changes.sh" "$name" /dev/stdin
+fi
 
 # roll_out runs canary.sh in the background, and passes on that the job is cancelled: bash acts on a signal only once a
 # command in the foreground has ended, and GitHub waits 10 seconds. INT is ignored by what runs in the background, so it gets TERM.

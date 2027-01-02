@@ -1,0 +1,3 @@
+kind: encryption-key
+name: events-key
+description: Encrypts the events

@@ -1,0 +1,134 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "action-requested",
+      "bus": "events",
+      "on": [
+        "added"
+      ],
+      "filter": {
+        "new": {
+          "SK": {
+            "any": [
+              {
+                "starts_with": "ACTION#"
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "actionId": {
+            "from": [
+              "new",
+              "actionId"
+            ]
+          },
+          "kind": {
+            "from": [
+              "new",
+              "kind"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "event": "order-paid",
+      "bus": "events",
+      "on": [
+        "changed"
+      ],
+      "filter": {
+        "new": {
+          "paid": {
+            "any": [
+              {
+                "equals": {
+                  "BOOL": true
+                }
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "event": "order-placed",
+      "bus": "events",
+      "on": [
+        "added"
+      ],
+      "filter": {
+        "new": {
+          "SK": {
+            "any": [
+              {
+                "starts_with": "ORDER#"
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "delivery": {
+            "fields": {
+              "city": {
+                "from": [
+                  "new",
+                  "delivery",
+                  "city"
+                ]
+              },
+              "country": {
+                "from": [
+                  "new",
+                  "delivery",
+                  "country"
+                ]
+              }
+            }
+          },
+          "lines": {
+            "items": [
+              {
+                "fields": {
+                  "count": {
+                    "fixed": {
+                      "N": "1"
+                    }
+                  },
+                  "sku": {
+                    "from": [
+                      "new",
+                      "sku"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

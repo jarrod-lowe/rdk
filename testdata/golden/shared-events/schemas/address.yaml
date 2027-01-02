@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Where an order goes, without the name or the street
+type: object
+required: [country]
+properties:
+  country: { type: string }
+  city: { type: string }

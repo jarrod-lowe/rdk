@@ -35,6 +35,8 @@ type Sent struct {
 	Entry int
 	// Retry and Alarm are the names of entries of the policy, or empty.
 	Retry, Alarm string
+	// Schema is the name of the event's schema, or empty.
+	Schema string
 }
 
 // At is a field of the entry, as a message names it.
@@ -75,6 +77,9 @@ func Parse(settings map[string]any) (Sent, *schema.FieldError) {
 	s.On, _ = settings[onField].([]string)
 	s.Retry, _ = settings[RetryField].(string)
 	s.Alarm, _ = settings[AlarmField].(string)
+	if names, _ := settings[schema.SchemasField].([]string); len(names) > 0 {
+		s.Schema = names[0] // it takes one
+	}
 	for _, block := range []struct {
 		name string
 		to   **rows.Tests

@@ -495,6 +495,7 @@ Resources:
             Action:
               - events:DescribeEventBus
               - events:DescribeSubscriber
+              - events:GetResourcePolicy
               - events:ListTagsForResource
               - scheduler:GetSchedule
               - scheduler:GetScheduleGroup
@@ -657,6 +658,19 @@ Resources:
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
                   StringLike:
                     kms:ViaService: !Sub events.${AWS::Region}.*
+              # The same for a subscriber on the bus of another project in this environment (DD-91). Also once that project has
+              # stopped sharing the bus, or the subscriber could be neither read nor deleted (measured). Who may listen to
+              # the bus is for other statements, and for its own policy.
+              - Sid: ReadSubscribersWithOthersKeys
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                  StringLike:
+                    kms:ViaService: !Sub events.${AWS::Region}.*
+                    kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -1091,7 +1105,7 @@ Resources:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # Then both the name and its own tags hold it (measured). AWS checks what makes or changes a
           # subscriber on its bus too, so both have to be this environment's. The ARN of each ends in an
-          # id, which the * takes. Never PutResourcePolicy, which could let another account in.
+          # id, which the * takes.
           # A step function (DD-80) is held the same way.
           - Sid: ChangeOwnEvents
             Effect: Allow
@@ -1117,6 +1131,31 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Who outside the project may subscribe to a bus (DD-91). IAM can't look into the policy that is put, so the
+          # role could also let another account in. What rdk makes only denies. Never for a subscriber.
+          - Sid: ShareOwnBuses
+            Effect: Allow
+            Action:
+              - events:DeleteResourcePolicy
+              - events:PutResourcePolicy
+            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # To take events from a bus of another project, which has shared it with the environment of this name (DD-91). Which of its
+          # events, and whether any, the bus's own policy says. The subscriber itself has to be this project's (above), and
+          # nothing else of the bus can be changed.
+          - Sid: ListenToSharedBuses
+            Effect: Allow
+            Action:
+              - events:CreateSubscriber
+              - events:UpdateSubscriber
+            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:shared: "true"
           # A schedule (DD-70) has no tags of its own: only its group has. So the group's name, which is in the
           # schedule's ARN, holds these. So do the group's tags, which AWS shows for all three (measured).
           # "If exists" as those of a new group can take some seconds to count. To delete a group needs DeleteSchedule too.
@@ -1323,6 +1362,19 @@ Resources:
                 kms:ViaService:
                   - !Sub dynamodb.${AWS::Region}.*
                   - !Sub events.${AWS::Region}.*
+          # EventBridge asks whoever makes, reads or deletes a subscriber whether they may decrypt with the bus's key, and for no more
+          # (measured). This is for a bus of another project in this environment (DD-91), also once it isn't shared any more, as
+          # its subscriber could not be deleted then. ListenToSharedBuses and the bus's own policy say who may listen.
+          - Sid: UseKeysOfOthersBuses
+            Effect: Allow
+            Action: kms:Decrypt
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                kms:ViaService: !Sub events.${AWS::Region}.*
+                kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
           # With a grant DynamoDB keeps the use of a table's key. Only AWS's own services can get one here.
           - Sid: GrantOwnKeys
             Effect: Allow
@@ -1921,7 +1973,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "42"
+    Value: "43"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

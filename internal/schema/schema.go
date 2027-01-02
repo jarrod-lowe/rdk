@@ -256,6 +256,10 @@ type Field struct {
 	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
 	// to one.
 	//
+	// Inside the objects of a list of its own, a kind can also have a ListType field by type, or a MapType field whose
+	// items are such lists: the roles that may have a bus's events (DD-91). No module gets those as they are. rdk
+	// works out what they come to for each environment, and internal/sharedbus checks the types.
+	//
 	// So it is for a kind's own ListType field of texts, such as the web pages that may use a
 	// bucket or an API (DD-57). An empty list is a value, unless the field is NotEmpty.
 	//
@@ -353,6 +357,11 @@ type Kind struct {
 	// definition cannot have them, and no module gets them: they are for the pipeline.
 	ForAll []Field
 
+	// Findings are what rdk can find wrong with a definition of the kind, and whose level the project chooses, under
+	// findings in the policy about the kind. Each is a field with the finding's name, whose value is one of Levels, and
+	// RdkDefault its level where no policy says.
+	Findings []Field
+
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
@@ -369,6 +378,16 @@ type Kind struct {
 	// registered code. Parse turns them into diagnostics verbatim.
 	Moved func(doc map[string]any) []FieldError
 }
+
+// The levels of a finding.
+const (
+	LevelError   = "error"
+	LevelWarning = "warning"
+	LevelIgnore  = "ignore"
+)
+
+// Levels is them, from the most serious.
+func Levels() []string { return []string{LevelError, LevelWarning, LevelIgnore} }
 
 // DataHandling is whether a kind handles data: keeps it, works with it or passes it on.
 type DataHandling int
@@ -460,7 +479,7 @@ func DataStatementFields() []Field {
 			Description: "Why that is so. The generated README shows it.", Example: "Only the IDs of threads that changed"},
 		{Name: LoweredFrom, Type: ListType, LessSafe: LessSafeIfGiven(ClassificationLowered), Unique: true, NotEmpty: true,
 			Description: "The sender's classification, if its data could not become this one.", Example: "protected",
-			Item: &Field{Type: IdentifierType, Description: "The name of a classification.", Example: "protected"}},
+			Item: &Field{Type: IdentifierType, Link: LinkNone, Description: "The name of a classification.", Example: "protected"}},
 	}
 }
 

@@ -63,6 +63,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"queue-events":             "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
 	"schemas":                  "the directory `schemas` is new, and so is what names a schema",
 	"secret":                   "the kind `secret` is new",
+	"shared-events":            "a bus's `subscribe_permissions` is new",
 	"shared-policies":          "the kind `external-policies` is new",
 	"shared-test-login":        "a test login's `used_by_projects` is new",
 	"table-backups":            "`backup_policy`, and `backup` in a `policy/dynamodb-table`, are new",

@@ -1,0 +1,108 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "events": {
+      "classification": "protected",
+      "description": "What happened in core, by IDs only",
+      "encryption_key": {
+        "arn": "${module.events-key.arn_with_policy}"
+      },
+      "name": "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus",
+      "subscribe_policy": "${var.settings[\"events\"][\"subscribe_policy\"]}"
+    },
+    "events-key": {
+      "classification": "rdk:any",
+      "description": "Encrypts the events",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "${replace(replace(var.names[\"private\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
+      "log_groups": "/core/${var.environment.name}/*",
+      "name": "${replace(replace(var.names[\"events-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
+    },
+    "orders": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bus_keys": {
+        "events": "${module.events.encryption_key_arn}"
+      },
+      "buses": {
+        "events": "${module.events.arn}"
+      },
+      "classification": "protected",
+      "description": "Orders, and what is asked about them",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"orders\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "relay": {
+        "events": [
+          "events/action-requested",
+          "events/order-paid",
+          "events/order-placed"
+        ],
+        "filters": [
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"SK\":{\"S\":[{\"prefix\":\"ACTION#\"}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":false}]}}}}",
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"SK\":{\"S\":[{\"prefix\":\"ORDER#\"}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":false}]}}}}",
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"paid\":{\"BOOL\":[true]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]}}}}"
+        ],
+        "zip_path": "${path.module}/../../.rdk/build/orders.zip"
+      },
+      "relay_names": {
+        "behind_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/behind_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "errors_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/errors_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "function": "${replace(replace(var.names[\"orders\"][\"relay_names/function\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "log_group": "${replace(replace(var.names[\"orders\"][\"relay_names/log_group\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"orders\"][\"relay_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent": "${replace(replace(var.names[\"orders\"][\"relay_names/unsent\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/unsent_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting": "${replace(replace(var.names[\"orders\"][\"relay_names/waiting\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/waiting_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "private": {
+      "classification": "protected",
+      "description": "What only this project hears of",
+      "name": "${replace(replace(var.names[\"private\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus"
+    },
+    "rdk_published_addresses": {
+      "classification": "rdk:none",
+      "parameters": {
+        "events/arn": {
+          "definition": "events",
+          "name": "${var.names[\"events\"][\"events/arn\"]}",
+          "value": "${module.events.shared_arn}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    }
+  }
+}

@@ -59,7 +59,11 @@ func (a *addressNamer) name(env naming.Environment) {
 			for i, v := range values {
 				wanted[i] = offer.WantedValue{Address: v.Address, Value: v.Value}
 			}
-			a.values(d, env, a.project, own, wanted, "", 0)
+			field, order := "", 0
+			if _, bus := k.(kind.EventSharer); bus { // it publishes itself, at its name
+				field, order = "name", 1
+			}
+			a.values(d, env, a.project, own, wanted, field, order)
 		}
 		if r, ok := k.(kind.AddressReader); ok {
 			w := r.Wanted(d.Attrs)

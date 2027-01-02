@@ -8,6 +8,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -121,6 +122,7 @@ func (t Table) Connections(defs []parse.Definition, graph connect.Graph) []diag.
 			c.check(f)
 		}
 		c.everyone(d)
+		c.shared(d)
 	}
 	for _, d := range sorted {
 		if d.Output != nil {
@@ -491,6 +493,37 @@ func (c *checker) everyone(d parse.Definition) {
 		Hint:    "give it a classification that may be public, if all that it serves is. If " + cmp.Or(e.class, "this data") + " may be public, say so in the policy"})
 }
 
+// shared checks what a bus says of the events that roles outside the project may have (DD-91). Nobody here knows who gets
+// them, or what that is prepared for, so there is nothing to compare but with the bus itself.
+func (c *checker) shared(d parse.Definition) {
+	for _, p := range permissions(d) {
+		if p.Stated == nil {
+			continue
+		}
+		if bad, unknown := c.unknownIn(d.File, *p.Stated); unknown {
+			c.add(bad)
+			continue
+		}
+		e := c.end(d.Name)
+		if _, known := c.classes[e.class]; !known && (e.class != "" || e.level.Level == policy.LevelError) {
+			continue // reported
+		}
+		if e.class == p.Stated.Class {
+			c.unused(d.File, *p.Stated, "the bus is "+e.class+" anyway")
+			continue
+		}
+		c.reasoned(d.File, *p.Stated, inConnection, []end{e}, e.class == "")
+	}
+}
+
+func permissions(d parse.Definition) []events.Permission {
+	k, _ := kind.Lookup(d.Kind)
+	if s, ok := k.(kind.EventSharer); ok {
+		return s.SubscribePermissions(d.Attrs)
+	}
+	return nil
+}
+
 // finding reports d at the level that the project has for the ends: the one with the narrowest scope, and the
 // strictest of two that are as narrow.
 func (c *checker) finding(name string, ends []end, d diag.Diagnostic) {
@@ -556,6 +589,9 @@ type Statement struct {
 	Result                       bool
 }
 
+// OtherProjects is the other end of what a bus shares. No definition can have this name.
+const OtherProjects = "other projects"
+
 // Statements lists what the definitions say of the data that they send or get, sorted by definition: on connections,
 // then in calls, then of a result, and then of its log and its traces.
 func Statements(defs []parse.Definition) []Statement {
@@ -571,6 +607,11 @@ func Statements(defs []parse.Definition) []Statement {
 		for _, l := range dataLinks(d) {
 			if l.Stated != nil {
 				out = append(out, Statement{DataStatement: *l.Stated, File: cmp.Or(l.File, d.File), Definition: d.Name, To: l.Other, What: l.What})
+			}
+		}
+		for _, p := range permissions(d) {
+			if p.Stated != nil {
+				out = append(out, Statement{DataStatement: *p.Stated, File: d.File, Definition: d.Name, To: OtherProjects, What: "the events " + strings.Join(p.Events, ", ")})
 			}
 		}
 		if d.Output != nil {

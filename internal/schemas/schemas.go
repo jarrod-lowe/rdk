@@ -4,6 +4,7 @@
 package schemas
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -265,6 +266,57 @@ func (s Set) File(name string) string {
 		return ""
 	}
 	return of.At.File
+}
+
+// Bundled is the named schemas, and all that they refer to, for $defs at the top of a JSON file that other projects read. Each
+// has its schema.BundledName there.
+func (s Set) Bundled(names []string) (map[string]json.RawMessage, error) {
+	in := map[string][]string{} // the names of each source
+	for _, name := range names {
+		source, own := split(name)
+		in[source] = append(in[source], own)
+	}
+	out, from := map[string]json.RawMessage{}, map[string]string{}
+	var all []error
+	for _, source := range slices.Sorted(maps.Keys(in)) {
+		var files []openapi.SchemaFile
+		raw := s.parts[source].raw
+		for _, file := range slices.Sorted(maps.Keys(raw)) {
+			files = append(files, openapi.SchemaFile{Path: file, Raw: raw[file]})
+		}
+		prefix := ""
+		if source != "" {
+			prefix = schema.BundledName(source + "/")
+		}
+		defs, err := openapi.Bundle(files, in[source], prefix)
+		var problems openapi.Problems
+		if errors.As(err, &problems) {
+			for _, d := range diagnostics(problems) {
+				if source != "" {
+					d.Summary, d.Hint = gitsource.Quoted(d.Summary), gitsource.Quoted(d.Hint)
+				}
+				all = append(all, diag.New(d))
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range slices.Sorted(maps.Keys(defs)) {
+			file := s.File(strings.TrimPrefix(source+"/", "/") + strings.TrimPrefix(name, prefix))
+			if from[name] != "" {
+				all = append(all, diag.New(diag.Diagnostic{Code: diag.CodeSchemaName, File: from[name],
+					Summary: fmt.Sprintf("other projects get this schema with an event, as %q, and %s would have the same name there", name, file),
+					Hint:    "rename one of the two, or the definition that the other schema comes from"}))
+				continue
+			}
+			out[name], from[name] = defs[name], file
+		}
+	}
+	if len(all) > 0 {
+		return nil, errors.Join(all...)
+	}
+	return out, nil
 }
 
 // GoFiles is the packages with the types, by the files' paths in the directory of the project's own.

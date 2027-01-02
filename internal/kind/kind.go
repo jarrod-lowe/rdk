@@ -849,6 +849,27 @@ type EventSender interface {
 	SentEvents(attrs map[string]any) []events.Sent
 }
 
+// EventSharer is an optional capability of a Resource: its definitions are event buses, whose events roles outside the
+// project may subscribe to (DD-91). One that has permissions publishes its own ARN for other projects, at the address
+// with its name.
+type EventSharer interface {
+	Resource
+	Publisher
+	// SubscribePermissions is each entry, in the definition's own order.
+	SubscribePermissions(attrs map[string]any) []events.Permission
+	// SharingFS is what the module has beside ModuleFS in a project where a bus has permissions. Its output
+	// OutputShared is the bus's ARN, once the bus's policy is there.
+	SharingFS() fs.FS
+}
+
+// What EventSharer.SharingFS adds to the module, and the value that the address has.
+const (
+	// InputSubscribePolicy is the policy of the bus, where the module fills in the placeholders of internal/sharedbus.
+	InputSubscribePolicy = "subscribe_policy"
+	OutputShared         = "shared_arn"
+	ValueShared          = "arn"
+)
+
 // EventListener is an optional capability of a ConnectionReader that is a Resource: its definitions get
 // events from event buses. The root module calls SubscriberModule once for each entry, one after another for
 // one bus, as AWS makes and deletes one subscriber of a bus at a time.

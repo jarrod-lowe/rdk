@@ -142,7 +142,7 @@ var slowTests = map[int][]string{
 	2: {"TestTerraformValidate", "TestALoginNameComesAndGoes"},
 	3: {"TestAStoppedQueueStaysStopped", "TestAUserPoolThroughItsChanges", "TestScheduledTestsThroughTheirChanges", "TestAddressesFromOneProjectToAnother", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestTheLastDefinitionCanBeRemoved", "TestANameForACDNComesAndGoes"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
-	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestANewNameForAUserPoolStopsInThePipeline"},
+	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestARefusedChangeOfWhoMayListen", "TestANewNameForAUserPoolStopsInThePipeline"},
 	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo", "TestAScheduleThroughItsChanges", "TestTheDashboardCheckOnRealPlans"},
 	7: {"TestMoreGoldenProjectsPassTheirChecks", "TestADashboardThroughItsProjectsChanges"},
 }

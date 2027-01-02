@@ -1,0 +1,5 @@
+kind: policy/event-bus
+name: buses
+description: Nobody outside gets the events of every environment
+findings:
+  role_in_every_environment: error

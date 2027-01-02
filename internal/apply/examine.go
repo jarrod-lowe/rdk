@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedbus"
 )
 
 // Project is all that an apply works out of a repository before it writes anything, with nothing wrong in it.
@@ -132,6 +133,8 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	clds = append(append(clds, rds...), rules.Missing(withoutSchemas(defs))...)
 	all = append(all, clds...)
 	all = append(all, tds...)
+	shds := sharedbus.Check(defs, names, given)
+	all = append(all, shds...)
 	all = append(all, schemaDiags...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	all = append(all, checkTokens(defs)...)
@@ -187,6 +190,8 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	warnings = append(warnings, tests...)
 	_, settingWarnings := connect.Split(sds)
 	warnings = append(warnings, settingWarnings...)
+	_, sharedWarnings := connect.Split(shds)
+	warnings = append(warnings, sharedWarnings...)
 	_, classWarnings := connect.Split(clds)
 	warnings = append(warnings, classWarnings...)
 	if len(envNames) == 0 {
@@ -213,7 +218,7 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 		warnings = append(warnings, w...)
 	}
 
-	gctx.Schemas, gctx.ToldApart = set.GoFiles(), set.ToldApart
+	gctx.Schemas, gctx.ToldApart, gctx.Bundled = set.GoFiles(), set.ToldApart, set.Bundled
 	return Project{Definitions: defs, Files: files, Deployments: deps, Connections: graph, Settings: given, Classes: classes, SchemaRules: rules,
 		Warnings: warnings, names: names, context: gctx, created: created}, nil
 }

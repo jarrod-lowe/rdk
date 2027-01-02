@@ -527,7 +527,7 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			Hint:    "example: " + f.Example,
 		})
 	}
-	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ListType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType) {
+	if f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ListType && f.Item.Type != schema.ObjectType) || (f.ByType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ListType) {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeInternal,
 			File:    file,
@@ -552,7 +552,11 @@ func checkMap(file string, f schema.Field, v any) (map[string]any, error) {
 			return nil, err
 		}
 		if byType, ok := m[key].(map[string]any); ok && f.ByType {
-			values, err := checkByType(file, it, byType)
+			check := checkByType
+			if it.Type == schema.ListType {
+				check = listByType
+			}
+			values, err := check(file, it, byType)
 			if err != nil {
 				return nil, err
 			}

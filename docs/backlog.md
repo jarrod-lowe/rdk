@@ -403,7 +403,7 @@ A project publishes the addresses of its APIs, queues, user pools, CDNs, live up
 
 - **A test in AWS of `external-addresses`**, and of the address of a queue or a module. Two projects with two environments each were tested for an API
   (DD-48) and for a test login (DD-63).
-- **An `event-bus` as a target.** There is one since DD-64, and it publishes nothing yet. It joins by saying what it can publish (`kind.AddressSource`).
+- **An `event-bus` as a target.** One with `subscribe_permissions` publishes its ARN by itself (DD-91). No other can be published, as nobody outside could use it.
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
@@ -936,6 +936,30 @@ shouldn't, and can only make a good guess.
 **What it touches.** The type maker in `internal/openapi/apigen`, which has the schemas in a form that isn't Go's, and where an app finds what rdk makes. An API and live updates can share a schema, and then one type is enough for both.
 
 **Open question.** Whether the types are enough, or an app also needs a client for the API and for live updates.
+
+## B61: Something outside a project sends events to its bus
+
+**Why.** The user asked for it (2027-01-02), with the design of events to another project's queue (R34, DD-91). That lets others take events out of a
+project's bus. This is the inverse: another rdk project, or something without rdk, puts events in. Today only the tables of the bus's own project send to it.
+
+**What it would be.** Two sides, as for R34:
+
+- **The bus says who may send which events.** R34 proposes `subscribe_permissions`, which grants events to roles that are described by their tags, path or name. This
+  would be the same for sending, such as `send_permissions`.
+- **The sender says which bus,** with R34's `external-event-bus`, and a table connects to that as it does to a bus of its own project.
+
+**What it touches.**
+
+- **The role is another one.** To subscribe, AWS checks the deploy role, once. To send, it checks the role of what sends, such as a table's relay, for each event.
+- **The names of events.** AWS can hold a sender to the value of a key beside the event (`events:Metadata/<key>` on `PutRawEvents`), so to the event's name. That is from its
+  documentation, and was not tried.
+- **The form of an event.** rdk knows what the project's own tables send. What others send needs a schema (B50), and nothing checks it as it arrives (B58).
+- **The four values beside each event** (its name, the change, the id and the time). A queue's delivery fails for an event without them, so a sender without rdk has to set them.
+- **The boundary** allows `PutRawEvents` only on the environment's own buses.
+- **Loops.** Two projects that send to each other can go round for ever.
+- **Data classifications (DD-78).** What comes in needs one, as what goes out does.
+
+It is close to "functions that send their own events", in B45.
 
 ## B62: Paths that AWS answers itself
 

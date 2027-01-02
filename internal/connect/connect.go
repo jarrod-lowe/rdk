@@ -329,6 +329,9 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		for _, v := range published[d.Name] {
 			n, t := node(d), node(byName[v.Target])
 			n.Publishes = append(n.Publishes, v)
+			if n == t { // a bus publishes itself
+				continue
+			}
 			t.PublishedAs = append(t.PublishedAs, PublishedAs{Publisher: d.Name, Address: v.Address, Value: v.Value})
 		}
 	}
@@ -336,6 +339,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 	ds = append(ds, checkSharedLogins(consumers, lookup, pn.project)...)
 	ds = append(ds, checkEventNames(consumers, lookup)...)
 	ds = append(ds, checkListeners(consumers, lookup)...)
+	ds = append(ds, checkPermissions(consumers, lookup)...)
 
 	g := Graph{}
 	for _, n := range nodes {

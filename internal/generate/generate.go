@@ -105,7 +105,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+sharedSchemasSection(defs)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+schemaRulesSection(rules)+alarmsSection(defs, envs, given)+auditSection(envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+rolloutsSection(envs, namesOfKind(defs, lambda.Name), given)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), sharedKinds(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+sharedSchemasSection(defs)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+schemaRulesSection(rules)+alarmsSection(defs, envs, given)+auditSection(envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+sharedBusesSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+rolloutsSection(envs, namesOfKind(defs, lambda.Name), given)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), sharedKinds(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -130,7 +130,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, trustsRepository(defs), len(zonesOf(defs)) > 0, haveSettings(publishedApps(defs)))); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(sharedBuses(defs)) > 0, trustsRepository(defs), len(zonesOf(defs)) > 0, haveSettings(publishedApps(defs)))); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs), zonesOf(defs))); err != nil {
@@ -142,13 +142,21 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if err := checkNames(defs, graph, env, names); err != nil {
 			return nil, err
 		}
-		doc, err := tfvarsDoc(env, names, given)
+		shared, err := subscribePolicies(defs, env)
+		if err != nil {
+			return nil, err
+		}
+		doc, err := tfvarsDoc(env, names, given, shared)
 		if err != nil {
 			return nil, err
 		}
 		if err := set.JSON(repofs.Managed(path.Join("terraform/environments", env.Name+".tfvars.json")), doc); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := addEventsFiles(defs, ctx, set); err != nil {
+		return nil, err
 	}
 
 	spec, err := bootstrapSpec(defs, deps, graph, envs, names)
@@ -219,6 +227,9 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		if err := vendorModule(d.Kind, r.ModuleFS(), set); err != nil {
 			return nil, err
 		}
+	}
+	if err := vendorSharing(defs, set); err != nil {
+		return nil, err
 	}
 
 	for _, h := range helpersOf(defs) {

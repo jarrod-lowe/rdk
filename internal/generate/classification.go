@@ -248,6 +248,8 @@ func statementText(s classification.Statement) string {
 	switch {
 	case s.Result:
 		where = "The result of " + codeSpan(s.Definition)
+	case s.To == classification.OtherProjects:
+		where = "From " + codeSpan(s.Definition) + " to other projects, " + escapeMarkdown(s.What)
 	case s.Record == schema.LogsName:
 		where = "What " + codeSpan(s.Definition) + " logs"
 	case s.Record == schema.TracesName:

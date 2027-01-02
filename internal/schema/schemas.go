@@ -34,6 +34,10 @@ func SplitSchema(name string) (source, own string) {
 	return "", name
 }
 
+// BundledName is the name of a schema in a file that has those of several sources, which has no directories: that of the source is
+// a part of it, as in mailer-index-job.
+func BundledName(name string) string { return strings.ReplaceAll(name, "/", "-") }
+
 // SchemaPackage is the name of the Go package with the types of a source's schemas. It ends in schemas, so that it is not the
 // name of another package that the code has, such as queue or context. For the project's own schemas the source is "".
 func SchemaPackage(source string) string { return strings.ReplaceAll(source, "-", "") + SchemasDir }

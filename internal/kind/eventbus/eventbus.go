@@ -9,13 +9,14 @@ import (
 	"io/fs"
 	"maps"
 
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-//go:embed module
+//go:embed module sharing
 var moduleFS embed.FS
 
 const (
@@ -38,7 +39,7 @@ const (
 
 // Kind is the event-bus resource kind.
 type Kind struct {
-	module fs.FS
+	module, sharing fs.FS
 }
 
 // New returns the event-bus kind with its module subtree rooted for vendoring.
@@ -47,7 +48,11 @@ func New() Kind {
 	if err != nil {
 		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
 	}
-	return Kind{module: sub}
+	sharing, err := fs.Sub(moduleFS, "sharing")
+	if err != nil {
+		panic(err) // unreachable, likewise
+	}
+	return Kind{module: sub, sharing: sharing}
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
@@ -87,8 +92,12 @@ func (Kind) Schema() schema.Kind {
 			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the bus is refused. Default true. To delete a bus, set this to false and deploy, and then remove the definition and deploy again. All events that it keeps go with it.",
 				Example:     "false"},
+			events.PermissionsSetting(),
 		},
 		ConnectionFields: []schema.Field{RetryPolicy(), AlarmPolicy()},
+		Findings: []schema.Field{{Name: RoleEverywhere, Type: schema.StringType, Choices: schema.Levels(), RdkDefault: schema.LevelWarning, LessSafe: schema.LessSafeIf("shared-events-unchecked", schema.LevelIgnore),
+			Description: "One of the granted_to_roles of a bus is the same in every environment, so that one role could get the events of both test and production.", Example: schema.LevelError}},
+		Validate: events.CheckPermissions,
 	}
 }
 
@@ -105,6 +114,17 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	maps.Copy(inputs, encryptionkey.BusInputs(attrs))
 	return inputs, nil
 }
+
+// RoleEverywhere is the finding for roles that may have a bus's events in every environment alike.
+const RoleEverywhere = "role_in_every_environment"
+
+// SubscribePermissions is what roles outside the project may subscribe to (DD-91).
+func (Kind) SubscribePermissions(attrs map[string]any) []events.Permission {
+	return events.Permissions(attrs)
+}
+
+// SharingFS is the part of the module for that.
+func (k Kind) SharingFS() fs.FS { return k.sharing }
 
 // References is the key that encrypts the events.
 func (Kind) References(attrs map[string]any) []offer.Reference {
