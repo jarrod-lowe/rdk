@@ -416,18 +416,24 @@ func TestAlarmsThatAreOnAlready(t *testing.T) {
 // The job's time and its cancellation both end a rollout with the old code.
 func TestARolloutThatIsCutShort(t *testing.T) {
 	t.Parallel()
-	s := rolloutRepo(t, careful())
-	const at = "rdk-managed/pipeline/canary.sh"
-	script := s.file(filepath.Join(s.repo, at))
-	if strings.Count(script, "\nlimit=2700\n") != 1 {
-		t.Fatal("the limit is not 45 minutes")
+	// Steps without a wait take time too: each looks at the alarms.
+	for name, rollout := range map[string]*Rollout{
+		"with waits":    careful(),
+		"without waits": {Name: "x", Strategy: "canary", AlarmsAlreadyOn: "ignore", Steps: []RolloutStep{{10, 1, 0}}},
+	} {
+		s := rolloutRepo(t, rollout)
+		const at = "rdk-managed/pipeline/canary.sh"
+		script := s.file(filepath.Join(s.repo, at))
+		if strings.Count(script, "\nlimit=2700\n") != 1 {
+			t.Fatal("the limit is not 45 minutes")
+		}
+		s.write(at, strings.Replace(script, "\nlimit=2700\n", "\nlimit=0\n", 1))
+		for fn, version := range map[string]string{"api": "3", "worker": "7"} {
+			s.write("fn/acme-dev-"+fn+".live", `{"version": "`+version+`", "others": {}}`)
+		}
+		code, out := s.run("canary.sh", "dev")
+		s.wentBack("too long, "+name, code, out, "The rollout took more than 0 minutes.")
 	}
-	s.write(at, strings.Replace(script, "\nlimit=2700\n", "\nlimit=0\n", 1))
-	for fn, version := range map[string]string{"api": "3", "worker": "7"} {
-		s.write("fn/acme-dev-"+fn+".live", `{"version": "`+version+`", "others": {}}`)
-	}
-	code, out := s.run("canary.sh", "dev")
-	s.wentBack("too long", code, out, "The rollout took more than 0 minutes.")
 
 	// Both signals that GitHub sends, and as soon as they come: the wait is long.
 	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {

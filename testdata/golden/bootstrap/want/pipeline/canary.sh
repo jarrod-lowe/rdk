@@ -406,7 +406,8 @@ wait_for() {
   working=$others
 }
 
-# pause <seconds> waits, with a look at the alarms every minute and at the end.
+# pause <seconds> waits, with a look at the alarms every minute and at the end. Many steps without a wait take long too, so the
+# time is looked at each time.
 pause() {
   local left=$1 now
   while [ "$left" -gt 0 ]; do
@@ -418,6 +419,7 @@ pause() {
     too_long
   done
   judge
+  too_long
 }
 
 # in_plain_words <file> prints what a function said was wrong: one line, and not without end. It can have anything in it that a
