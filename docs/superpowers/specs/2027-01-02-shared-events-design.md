@@ -312,7 +312,7 @@ AWS's documentation, read on 2 January 2027: [permissions](https://docs.aws.amaz
 | Events that a table sends | A step function's too, as both send to a bus (DD-80) |
 | The events file has each event's schema | It does, if the event names one. It always has the names of the fields too, if rdk knows them (below) |
 | `no_schema` can require a schema | Not yet: `policy/schemas` is in part 4 of B50 |
-| A schema with a stricter field is an error, and the events file has the fields' classifications | Not yet: rdk refuses classifications in schemas until part 4 of B50 |
+| A schema with a stricter field is an error, and the events file has the fields' classifications | Not yet. Since part 4 of B50, a schema can have `x-rdk-data-classification`, and the events file's `$defs` has it too. Nothing compares it with the entry's classification, or the listener's, yet |
 | Nothing about administrators | Those of IAM Identity Center are let through (below) |
 | A check of an entry that is the same in every environment | The same. An entry also counts if only one of its values is |
 | Nothing about the audit report | It lists entries that are the same in every environment or name no project, and the check switched off |
