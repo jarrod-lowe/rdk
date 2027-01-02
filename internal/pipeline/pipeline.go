@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -121,6 +122,9 @@ type RolloutStep struct {
 	WaitSeconds int `json:"wait_seconds"`
 }
 
+// OpenAPICopy is a document with the schemas that it uses, and where each of its lines is from: see openapi.Lint.
+type OpenAPICopy struct{ Document, Places []byte }
+
 // Audit is what a policy/audit says for one environment.
 type Audit struct {
 	Address string `json:"address"`
@@ -143,6 +147,8 @@ type Spec struct {
 	// OpenAPI is the OpenAPI documents of the repository's APIs, for the check of that name,
 	// by their paths from its root.
 	OpenAPI []string
+	// OpenAPICopies has a copy of each of them that uses schemas in files of their own, by its path. The check looks at that.
+	OpenAPICopies map[string]OpenAPICopy
 	// DeployTests is the names of the definitions of tests that run after each deployment,
 	// sorted (DD-45).
 	DeployTests []string
@@ -306,6 +312,14 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	}
 	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI, TypeScript: spec.TypeScript, BrowserTests: browserTests}); err != nil {
 		return err
+	}
+	for _, file := range slices.Sorted(maps.Keys(spec.OpenAPICopies)) {
+		c := spec.OpenAPICopies[file]
+		for ending, content := range map[string][]byte{".json": c.Document, ".places": c.Places} {
+			if err := set.Bytes(repofs.Managed(path.Join(Dir, "openapi", file+ending)), content); err != nil {
+				return err
+			}
+		}
 	}
 	audit := slices.ContainsFunc(spec.Environments, func(e Environment) bool { return e.Audit != nil })
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {

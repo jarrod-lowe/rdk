@@ -341,8 +341,8 @@ func number(v any) any {
 	return v
 }
 
-// Document is a file that a definition names, and that rdk works with: an API's OpenAPI document, or a step function's
-// steps.
+// Document is a file that a definition names, and that rdk works with: an API's OpenAPI document, with each schema that has a
+// file of its own and that it uses, or a step function's steps.
 type Document struct {
 	Definition string          `json:"definition"`
 	File       string          `json:"file"`
@@ -355,7 +355,7 @@ func (b *builder) documents() error {
 		k, _ := kind.Lookup(d.Kind)
 		if r, ok := k.(kind.DocumentReader); ok {
 			file, _ := r.DocumentPath(d.Attrs)
-			files = append(files, file)
+			files = append(append(files, file), schemaFiles(k, d.Attrs)...)
 		}
 		if f, ok := k.(kind.Fetcher); ok {
 			for _, c := range f.Fetches(d.Attrs) {
@@ -373,6 +373,14 @@ func (b *builder) documents() error {
 			}
 			b.report.Documents = append(b.report.Documents, Document{Definition: d.Name, File: file, Content: content})
 		}
+	}
+	return nil
+}
+
+// schemaFiles are the files of the project's schemas that a definition's document uses.
+func schemaFiles(k kind.Kind, attrs map[string]any) []string {
+	if u, ok := k.(kind.SchemaUser); ok {
+		return u.SchemaFiles(attrs)
 	}
 	return nil
 }

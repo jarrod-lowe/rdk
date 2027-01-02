@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: Desk
+  version: "1"
+  description: Parcels, for the people at the desk
+  contact: { name: Support, url: "https://parcels.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://desk.parcels.test", description: Production }]
+tags: [{ name: parcels, description: Parcels }]
+security: [{ aws: [] }]
+x-rdk-function: clerk
+paths:
+  /parcels:
+    post:
+      operationId: addParcel
+      summary: Hand in a parcel
+      tags: [parcels]
+      requestBody:
+        description: The parcel
+        required: true
+        content: { application/json: { schema: { $ref: ../schemas/parcel.yaml }, example: { type: parcel, to: { country: NZ }, weight: 2 } } }
+      responses:
+        "201": { description: The receipt, content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" }, example: { id: a1, parcel: { type: parcel, to: { country: NZ }, weight: 2 } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /home:
+    put:
+      operationId: setHome
+      summary: Say where parcels without an address go
+      tags: [parcels]
+      requestBody:
+        description: The address
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Home" }, example: { country: NZ } } }
+      responses:
+        "200": { description: The address as it is now, content: { application/json: { schema: { $ref: ../schemas/address.yaml }, example: { country: NZ } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+components:
+  responses:
+    Problem: { description: What went wrong, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" }, example: { title: No } } } }
+  schemas:
+    Home: { $ref: ../schemas/address.yaml, description: Where parcels without an address go }
+    Problem: { type: object, description: A fault, required: [title], example: { title: No }, properties: { title: { type: string, pattern: "^.*$", example: No } } }
+    Receipt:
+      type: object
+      description: What the desk gives for a parcel
+      required: [id, parcel]
+      example: { id: a1, parcel: { type: parcel, to: { country: NZ }, weight: 2 } }
+      properties:
+        id: { type: string, pattern: "^[a-z0-9]+$", example: a1 }
+        parcel: { $ref: ../schemas/parcel.yaml }
+        pickedUpAt: { $ref: ../schemas/address.yaml }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }

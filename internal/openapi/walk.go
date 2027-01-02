@@ -202,8 +202,10 @@ func (r *reader) checkRef(owner, ref *node) {
 	if r.files != nil {
 		r.checkFileRef(ref)
 	} else if !strings.HasPrefix(ref.text, "#") {
-		r.report(ref, RuleReference, fmt.Sprintf("$ref leads out of the document, to %q", ref.text), "copy the part into components, and write $ref: '#/components/…'")
-		return
+		if to := r.outside(owner, ref); to.file == "" {
+			r.report(ref, RuleReference, to.summary, to.hint)
+		}
+		return // one that is right is there only if bundle found something else
 	} else if _, ok := r.target(ref); !ok {
 		r.report(ref, RuleReference, fmt.Sprintf("there is nothing at %q", ref.text), "correct the $ref, or add the part to components")
 	}

@@ -4619,7 +4619,7 @@ Of `policy/audit` and the pipeline:
 ## DD-89 — Schemas are files in one directory, and connections name them
 
 **Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
-`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Part 1 is built:** reading the schemas, their Go types, naming them, and comparing what definitions send. The others are in the backlog (B50).
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 and 2 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, and using them in an API's document. The others are in the backlog (B50).
 
 **Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
 
@@ -4638,9 +4638,25 @@ Of `policy/audit` and the pipeline:
   A reference in place of a fixed value is refused, as it could be anything.
 - **A file in `schemas/` that can't be a schema is a warning,** and one that looks like one and is wrong is an error.
 
+**In an API's document** (part 2):
+
+- **rdk copies the schemas into the document before it reads anything else** (`internal/openapi/bundle.go`). So the types, the checks of requests, the published document and the comparison of two versions all see one document without any other file, and none
+  had to learn of files. Each copied part knows where it is from, so an error names the schema's own file and line.
+- **The copy has the name of its Go type,** in `components.schemas`. Something else with that name is an error, and not renamed: a name that depends on the rest would change in the published document without anyone asking. The document can't name a copy that it
+  didn't ask for by its file.
+- **The schema files are JSON Schema 2020-12, and a copy in OpenAPI 3.0 is rewritten in the words of 3.0:** `const` as an `enum` of one, `null` as `nullable`, limits that exclude as true or false, `examples` as an `example`, what is beside a `$ref` around it in an `allOf`, and a part
+  of a file that it names as a component such as `Parcel.kilos`. 3.0 has no such words, and 2020-12 has none of 3.0's.
+- **The API uses the type of the package `schemas` itself.** The two kinds of type differ in one thing: a field with a default is a pointer there, as nothing fills it in for a message. An API fills it in as JSON, before the type is made, so the pointer is never `nil` in
+  a request. An `Optional` of either package only reads and writes JSON, so each works inside the other. Refused is only what an API refuses in its own schemas too: a default in an object with `maxProperties`.
+- **The code check looks at a copy with the schemas in it,** which `rdk apply` writes to `rdk-managed/pipeline/openapi/`, with the file and line that each of its lines is from. vacuum follows a `$ref` to a file by itself, but then some of the rules of DD-50 and DD-53 find
+  nothing there, and it doesn't say so: a missing `additionalProperties: false` at the top of a file, and anything in a file that a file names. `openapi.sh` puts the project's own file and line in each finding, and refuses a copy that is older than what it is made of.
+- **A document that uses no file is read, published and checked as before.**
+
 **Not chosen.**
 
 - A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
+- Giving an API a type of its own for a shared schema, and converting. That is the copying by hand that schemas are to end.
+- Linting the file of each schema by itself. Whether it needs a limit depends on whether a request or only a reply has it.
 - Another library for the Go types. Those that were tried gave wrong types for a `const`, a shared schema or an optional field.
 - Checking each message now. What happens to one that fails, and to old ones that wait during a deployment, has to be designed first (B58).
 
@@ -4651,4 +4667,6 @@ Of `policy/audit` and the pipeline:
 - **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
 - **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
 - **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.
+- **An answer of an API with a fixed value that is not filled in is logged, and still sent,** as any answer that doesn't fit.
+- **A schema that contains itself gives a warning of vacuum's** in the code check, as in an API's own document. It passes.
 - **A step that sends to a queue or a bus names no schema,** as expressions make its data.

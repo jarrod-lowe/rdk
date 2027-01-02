@@ -1,0 +1,6 @@
+kind: queue
+name: parcels
+description: Parcels to pack
+connections:
+  packer:
+    - schemas: [parcel]

@@ -12,11 +12,29 @@ need jq
 # shellcheck disable=SC2154 # checks_json is in lib.sh, which checks-lib.sh reads
 list=$(jq -er 'if ((.openapi // []) | type) == "array" and all((.openapi // [])[]; type == "string") then (.openapi // []) | join("\n") else error("openapi is not a list of files") end' "$checks_json") ||
   stop "cannot read the list of OpenAPI documents in rdk-managed/pipeline/checks.json: run rdk apply and commit the result"
+# A document that uses files of schemas is checked as one, with them in it, as vacuum passes over some mistakes in a file
+# that a $ref names. rdk apply makes that copy, and a list of where each of its lines is from.
+copies=$(dirname "$here")/openapi
+at=${copies#"$PWD/"}
+places=$(mktemp) || stop "could not make a temporary file"
+trap 'rm -f -- "$places"' EXIT
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
 files=()
 while IFS= read -r file; do
   [ -n "$file" ] || continue
   [ -f "$file" ] || stop "there is no $file, which is the OpenAPI document of an API: a definition names it, so run rdk apply, which says more"
-  files+=("./$file")
+  if [ ! -f "$copies/$file.json" ]; then
+    files+=("./$file")
+    continue
+  fi
+  [ -f "$copies/$file.places" ] || stop "there is no $at/$file.places: run rdk apply and commit the result"
+  while read -r mark want from; do
+    [ "$mark" = sha256 ] || break
+    have=$(sha256 <"$from") || stop "cannot read $from, which $file uses: run rdk apply, which says more"
+    [ "${have%% *}" = "$want" ] || stop "$from has changed since the last rdk apply, and the check looks at what that wrote: run rdk apply and commit the result"
+  done <"$copies/$file.places"
+  awk -v copy="$at/$file.json" -v file="$file" '$1 == "sha256" { next } { print copy ":" ++n "\t" $0 } END { print copy "\t" file }' "$copies/$file.places" >>"$places"
+  files+=("./$at/$file.json")
 done <<<"$list"
 if [ ${#files[@]} -eq 0 ]; then
   echo "this repository has no API, so there is no OpenAPI document to check"
@@ -29,12 +47,40 @@ vacuum=$(tool vacuum)
 rules=$config/vacuum.yml
 [ -z "$own" ] || rules=$PWD/$own
 work=$(mktemp -d) || stop "could not make a temporary directory"
-trap 'rm -rf -- "$work"' EXIT
+trap 'rm -rf -- "$work" "$places"' EXIT
 # An empty one, as vacuum would take options from a vacuum.conf.yaml that is here.
 echo '{}' >"$work/options.yaml"
-# It asks nothing of the network: a document is one file, which rdk apply sees to.
+# as_written changes the place of each finding in a copy to where the project has it.
+as_written() {
+  awk -F '\t' '
+    FILENAME != "-" { from[$1] = $2; next }
+    match($0, /^[^ ]+:[0-9]+:[0-9]+ /) {
+      place = substr($0, 1, RLENGTH - 1)
+      sub(/:[0-9]+$/, "", place)
+      copied = place
+      if (place in from) {
+        says = substr($0, RLENGTH)
+        sub(/[0-9]+$/, "", place)
+        # Some name another line as well.
+        while (match(says, /line `[0-9]+`/) && (place substr(says, RSTART + 6, RLENGTH - 7)) in from)
+          says = substr(says, 1, RSTART + 4) from[place substr(says, RSTART + 6, RLENGTH - 7)] substr(says, RSTART + RLENGTH)
+        print from[copied] ":1" says
+        next
+      }
+    }
+    match($0, /[^ ]+\.json/) { # the name of the document
+      start = RSTART
+      end = RSTART + RLENGTH
+      copied = substr($0, start, RLENGTH)
+      sub(/^\.\//, "", copied)
+      if (copied in from) $0 = substr($0, 1, start - 1) from[copied] substr($0, end)
+    }
+    { print }
+  ' "$places" -
+}
+# It asks nothing of the network: each document is one file, which rdk apply sees to.
 if ! "$vacuum" lint --config "$work/options.yaml" --ruleset "$rules" --remote=false --no-update-check \
-  --functions "$config/vacuum-functions" --no-banner --no-style --no-clip --details --min-score 0 -- "${files[@]}" | tee "$work/said"; then
+  --functions "$config/vacuum-functions" --no-banner --no-style --no-clip --details --min-score 0 -- "${files[@]}" | as_written | tee "$work/said"; then
   stop "vacuum found mistakes in the OpenAPI documents: see above. To accept one, put x-lint-ignore: <rule> in the part of the document that it names, and the reason in a comment above that. To switch a rule off, make a .vacuum.yaml, which then has all the rules: rdk's are in rdk-managed/pipeline/config/vacuum.yml, to copy"
 fi
 # When all the checks run, only the last line of one that passes is shown.

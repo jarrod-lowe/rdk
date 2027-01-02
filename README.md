@@ -1369,6 +1369,7 @@ components:
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
+- **A schema can have a file of its own in `schemas/`,** which [a queue can use as well](#use-a-schema-in-an-apis-document).
 - **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). All of what it
   finds are errors. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
   - The document has a description, a contact, a licence, servers and tags. Each call has a tag and says what it does. Each component has a
@@ -1466,6 +1467,7 @@ it, also without a login or any access to AWS.
   has the scheme `aws4-hmac-sha256`, a call for logins `bearer`, with its scope, and [an open call](#open-a-route-on-purpose) `security: []`. OpenAPI 3.0
   has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
   of a path.
+- **It is whole.** A schema that has [a file of its own](#use-a-schema-in-an-apis-document) is copied into `components`.
 - **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
 - **It takes 1 request a second,** and 10 at one moment, so a flood of requests for it does not use up what the API takes. rdk's code
   answers it in the function of the document's first call, before any of your code gets the request.
@@ -2604,7 +2606,7 @@ What goes from one thing to another can have a description in one place: a schem
 You don't need schemas: a Go type of your own, as in `message: { type: IndexJob }`, works as well.
 
 **rdk does not check messages against their schema.** A limit such as `maxLength`, `minimum` or `pattern` only tells people what to expect. Nothing stops a message that breaks it, and nothing refuses one that lacks a required field, whether it
-is in a queue, in a step or in live updates. (For [the calls of an API](#give-functions-an-api), rdk does check each request, against the API's own document.) So let your code check what it can't trust.
+is in a queue, in a step or in live updates. (For [the calls of an API](#give-functions-an-api), rdk does check each request, also against the schemas in `schemas/` that the API's document uses.) So let your code check what it can't trust.
 
 This is `schemas/order-to-review.yaml`:
 
@@ -2650,6 +2652,7 @@ properties:
 | An event of a table | `schemas: [order-to-review]`, beside `reshape` |
 | A channel of live updates | `message: { schema: changes }` |
 | A function that only Terraform of your own calls | `input: { schema: note }` and `output: { schema: answer }` |
+| The document of an API | [`$ref: ../schemas/address.yaml`](#use-a-schema-in-an-apis-document), wherever a schema can be |
 | A step of a step function | `x-rdk-input-schema: erase-job` and `x-rdk-output-schema: erased`, in place of `x-rdk-input` and `x-rdk-output` |
 
 On a connection it is always a list. A schedule's and a table's event have exactly one.
@@ -2691,7 +2694,7 @@ order, err := schemas.NewOrderToReview(schemas.OrderToReview{
 - **Call it before you send to a queue.** For live updates and the result of a step, rdk's own code calls it.
 - **It returns an error if a fixed value has another value already.** It changes a copy, and adds no optional object that isn't there. It checks nothing else.
 - **A `const` that is `false` or 0 can't be told from one that is not set.** So `false` in a field that is always `true` becomes `true`, with no error. Use a text if that matters.
-- **A `default` is not filled in.**
+- **A `default` is not filled in,** except in a request to an API.
 
 **In a schedule's `message` and a table's `reshape`, rdk fills in the required fixed values too.** So the event above needs only `orderId`, and has `type` all the same. You can write `type` there yourself, if it is the same.
 
@@ -2708,6 +2711,32 @@ connections:
 - **The schemas need a field that all of them require, with a different `const` in each,** such as `type`. It can be a text, a whole number, or `true` and `false`. rdk finds it by itself, and `rdk apply` refuses schemas that have none.
 - **A message that is of none of them fails,** as one that isn't JSON does. It is tried again, and then set aside.
 - **With one schema, the method has the queue's name only.** So a second schema gives the first one's method another name. `rdk apply` makes the new files, and you move your code there.
+
+### Use a schema in an API's document
+
+An API can take and give the same things as your queues. In its OpenAPI document, name the file of the schema, as a path from that document. This is a part of `api/openapi.yaml`:
+
+```yaml
+components:
+  schemas:
+    Customer:
+      type: object
+      description: Someone who orders
+      required: [name]
+      properties:
+        name: { type: string }
+        home: { $ref: ../schemas/address.yaml }
+```
+
+The Go type of `home` is then `schemas.Address`, the one that a queue has. So a method can pass on what it got, without copying it field by field.
+
+- **It works wherever a schema can be,** in OpenAPI 3.0 and 3.1. The schema's own file stays JSON Schema 2020-12, and can name others. Only whole files of this repository's `schemas/` can be named.
+- **Requests are checked against it,** and a `default` in it is filled in. The field is a pointer all the same, as for a queue, and never `nil` in a request.
+- **For an answer, fill in the fixed values with `New`,** as for a message. An answer that does not fit is logged, and still sent.
+- **[The document that others read](#let-others-read-the-document) has a copy of the schema,** under the name of its Go type: `components.schemas.Address`. `rdk apply` refuses a document that has something else with that name. For OpenAPI 3.0, the copy is written in the words of 3.0.
+- **You can give it a name of your own,** with `Home: { $ref: ../schemas/address.yaml }` in `components.schemas`. In Go, `Home` is then another name for `schemas.Address`.
+- **The code check `openapi` looks at the schema too,** by the same rules as for the rest of the document. So it needs examples, and in a request limits and `additionalProperties: false`. The check names the schema's file and line. It reads a copy that `rdk apply` makes, so after a change run `rdk apply` first. It tells you if you forgot.
+- **One thing is refused:** a field with a `default` in an object with `maxProperties`, as the default could be one field too many.
 
 ## Let people log in
 
