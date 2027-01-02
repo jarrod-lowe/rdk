@@ -95,6 +95,7 @@ run "key" {
     description         = "d"
     deletion_protection = false
     shared              = ` + shared + `
+    log_groups          = "/demo/dev/*"
   }
   assert {
     condition     = aws_kms_key.this.tags == tomap(` + tags + `)
