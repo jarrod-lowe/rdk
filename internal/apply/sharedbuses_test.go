@@ -204,13 +204,16 @@ func TestTheSchemasOfSharedEvents(t *testing.T) {
 	}
 	none, text, home := fields{}, fields{"type": "string"}, fields{"$ref": "#/$defs/home"}
 	want := fields{"version": 1.0, "project": "demo", "bus": "news",
-		"$defs": fields{"home": fields{"description": "Where someone lives", "type": "object", "properties": fields{"city": text}}},
+		"$defs": fields{
+			"home": fields{"description": "Where someone lives", "type": "object", "properties": fields{"city": text}},
+			"joined": fields{"description": "Someone joined", "type": "object", "required": []any{"type", "id"},
+				"properties": fields{"type": fields{"const": "joined"}, "id": text, "home": home}},
+			"moved": fields{"description": "Someone moved", "type": "object", "properties": fields{"to": home}}},
 		"events": fields{
 			"joined": fields{"fields": fields{"type": none, "id": none, "home": fields{"fields": fields{"city": none}}},
-				"schema": fields{"description": "Someone joined", "type": "object", "required": []any{"type", "id"},
-					"properties": fields{"type": fields{"const": "joined"}, "id": text, "home": home}}},
+				"schema": fields{"$ref": "#/$defs/joined"}},
 			"moved": fields{"fields": fields{"to": fields{"fields": fields{"city": none}}},
-				"schema": fields{"description": "Someone moved", "type": "object", "properties": fields{"to": home}}},
+				"schema": fields{"$ref": "#/$defs/moved"}},
 			"plain": fields{"fields": fields{"id": none}},
 		}}
 	if !reflect.DeepEqual(got, want) {

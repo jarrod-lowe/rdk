@@ -2549,7 +2549,7 @@ With `subscribe_permissions`, rdk also does this:
 - **A policy on the bus refuses every other role from outside,** and a filter that names no event, or one that the role may not have. The roles that AWS IAM Identity Center makes for administrators are let through, and
   `rdk-managed/README.md` says what another administrator does to send events again.
 - **The bus's ARN is published** for other projects, by default at `/published/<environment>/<project>/<bus>/arn` in Parameter Store. So no address in a `published-addresses` can have the bus's name.
-- **`rdk-managed/events/<bus>.json` has each shared event,** with the names of its fields and its data classification, for the people who write the other project. If the event names a schema in `schemas`, that is there too, as standard JSON Schema 2020-12, with its descriptions. What schemas refer to is once in the file, in `$defs`. The schemas of other events stay out, and the file doesn't say who may listen.
+- **`rdk-managed/events/<bus>.json` has each shared event,** with the names of its fields and its data classification, for the people who write the other project. If the event names a schema in `schemas`, that is there too, as standard JSON Schema 2020-12, with its descriptions: in `$defs`, under its name, with what it refers to. The schemas of other events stay out, and the file doesn't say who may listen.
 - **The bus gets the tag `rdk:shared`,** and so does its own encryption key if it has one. Without it, no deploy role of rdk's in another project can use either.
 
 `rdk-managed/README.md` has an example in Terraform of a listener that doesn't use rdk.

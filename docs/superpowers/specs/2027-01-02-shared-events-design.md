@@ -351,28 +351,30 @@ of the permission set in them, so those ending in `AdministratorAccess` are let 
     "action-requested": {
       "data_classification": "internal",
       "fields": { "account": {}, "action": {}, "recipients": { "items": [{ "fields": { "address": {} } }] } },
-      "schema": {
-        "description": "Someone asked for something to be done with an email",
-        "type": "object",
-        "required": ["account", "action"],
-        "properties": {
-          "account": { "type": "string" },
-          "action": { "type": "string" },
-          "recipients": { "type": "array", "items": { "$ref": "#/$defs/recipient" } }
-        }
-      }
+      "schema": { "$ref": "#/$defs/action-requested" }
     }
   },
   "$defs": {
+    "action-requested": {
+      "description": "Someone asked for something to be done with an email",
+      "type": "object",
+      "required": ["account", "action"],
+      "properties": {
+        "account": { "type": "string" },
+        "action": { "type": "string" },
+        "recipients": { "type": "array", "items": { "$ref": "#/$defs/recipient" } }
+      }
+    },
     "recipient": { "description": "Who gets it", "type": "object", "properties": { "address": { "type": "string" } } }
   }
 }
 ```
 
 - **A field is an object,** empty if it is a value or if rdk doesn't know what is in it. `fields` is what is inside an object, and `items` what is in a list. An event that a step function sends has no `fields`, as expressions make it.
-- **The schema is beside `fields`, as `schema`:** JSON Schema 2020-12, with the properties in the order of the schema's file. An event without one has only `fields`.
-- **What a schema refers to is in `$defs` at the top,** once, by the name of its file. Every `$ref` in the file leads there, as `#/$defs/recipient`, and to a part of a schema's file as `#/$defs/recipient/$defs/line`.
-- **An event's own schema is there too if something refers to it, or to a part of it, or if two events name it.** Then `schema` is only a `$ref`. Otherwise the file doesn't have the schema's name, and the listener can name its type after the event.
+- **The schema is beside `fields`, as `schema`,** which is always only a `$ref` to `$defs` at the top. An event without one has only `fields`.
+- **`$defs` has each event's schema by its name,** the name of its file, and once all that it refers to. They are JSON Schema 2020-12, with the properties in the order of the file. So a listener's type in Go keeps its name, also when another event is shared with the same schema.
+- **Every `$ref` in the file leads there,** as `#/$defs/recipient`, and to a part of a schema's file as `#/$defs/recipient/$defs/line`.
+- **A `$ref` to a place that isn't for a schema is refused,** such as `#/x-parts/line`, if a shared event's schema reaches it (`schema-invalid`). What that part refers to would be missing from the file.
 - **A schema that no shared event reaches stays out.**
 - **To read it, each schema is made a file again,** with `#/$defs/recipient` as `recipient.json`, and `#/$defs/recipient/$defs/line` in that file as `#/$defs/line`. Then `openapi.ReadSchemas` finds what was there before, which a test shows.
 

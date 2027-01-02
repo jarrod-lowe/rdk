@@ -63,38 +63,30 @@ func TestBundle(t *testing.T) {
 			`"$defs":{"money":{"type":"number","minimum":0.1},"a/line":{"type":"object","properties":{"price":{"$ref":"#/$defs/bill/$defs/money"},"to":{"$ref":"#/$defs/address"}}}}}`
 		part = `{"description":"A part","type":"object","properties":{"parts":{"type":"array","items":{"$ref":"#/$defs/part"}},"whole":{"$ref":"#/$defs/part"}}}`
 	)
-	lead := func(name string) string { return `{"$ref":"#/$defs/` + name + `"}` }
 	for name, c := range map[string]struct {
-		uses          []string
-		schemas, defs map[string]string
+		names []string
+		want  map[string]string
 	}{
-		"nothing":                  {nil, map[string]string{}, map[string]string{}},
-		"alone":                    {[]string{"address"}, map[string]string{"address": address}, map[string]string{}},
-		"two share one":            {[]string{"order", "moved"}, map[string]string{"order": order, "moved": moved}, map[string]string{"address": address}},
-		"one that is a part too":   {[]string{"moved", "address"}, map[string]string{"moved": moved, "address": lead("address")}, map[string]string{"address": address}},
-		"used twice":               {[]string{"moved", "moved"}, map[string]string{"moved": lead("moved")}, map[string]string{"moved": moved, "address": address}},
-		"parts of a file":          {[]string{"bill"}, map[string]string{"bill": lead("bill")}, map[string]string{"bill": bill, "address": address}},
-		"one that contains itself": {[]string{"part"}, map[string]string{"part": lead("part")}, map[string]string{"part": part}},
-		"another name": {[]string{"alias"}, map[string]string{"alias": `{"$ref":"#/$defs/order","description":"Another name"}`},
-			map[string]string{"order": order, "address": address}},
+		"nothing":                  {nil, map[string]string{}},
+		"alone":                    {[]string{"address"}, map[string]string{"address": address}},
+		"two share one":            {[]string{"order", "moved"}, map[string]string{"order": order, "moved": moved, "address": address}},
+		"one that is a part too":   {[]string{"moved", "address"}, map[string]string{"moved": moved, "address": address}},
+		"named twice":              {[]string{"moved", "moved"}, map[string]string{"moved": moved, "address": address}},
+		"parts of a file":          {[]string{"bill"}, map[string]string{"bill": bill, "address": address}},
+		"one that contains itself": {[]string{"part"}, map[string]string{"part": part}},
+		"another name":             {[]string{"alias"}, map[string]string{"alias": `{"$ref":"#/$defs/order","description":"Another name"}`, "order": order, "address": address}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := Bundle(schemaFiles(toShare), c.uses)
+			defs, err := Bundle(schemaFiles(toShare), c.names)
 			if err != nil {
 				t.Fatal(err)
 			}
-			text := func(in map[string]json.RawMessage) map[string]string {
-				out := map[string]string{}
-				for name, raw := range in {
-					out[name] = string(raw)
-				}
-				return out
+			got := map[string]string{}
+			for name, raw := range defs {
+				got[name] = string(raw)
 			}
-			if s := text(got.Schemas); !maps.Equal(s, c.schemas) {
-				t.Errorf("the schemas are\n%v\nwant\n%v", s, c.schemas)
-			}
-			if d := text(got.Defs); !maps.Equal(d, c.defs) {
-				t.Errorf("$defs is\n%v\nwant\n%v", d, c.defs)
+			if !maps.Equal(got, c.want) {
+				t.Errorf("got\n%v\nwant\n%v", got, c.want)
 			}
 		})
 	}
@@ -102,24 +94,22 @@ func TestBundle(t *testing.T) {
 
 // Whoever reads the file makes files of it again, one for each schema, and ReadSchemas finds the same in them.
 func TestBundledSchemasCanBeReadAgain(t *testing.T) {
-	uses := []string{"order", "moved", "bill", "part", "alias"}
-	b, err := Bundle(schemaFiles(toShare), uses)
+	defs, err := Bundle(schemaFiles(toShare), []string{"order", "moved", "bill", "part", "alias"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	written, err := json.MarshalIndent(map[string]any{"schemas": b.Schemas, "$defs": b.Defs}, "", "  ")
+	written, err := json.MarshalIndent(map[string]any{"$defs": defs}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var file struct {
-		Schemas map[string]json.RawMessage
-		Defs    map[string]json.RawMessage `json:"$defs"`
+		Defs map[string]json.RawMessage `json:"$defs"`
 	}
 	if err := json.Unmarshal(written, &file); err != nil {
 		t.Fatal(err)
 	}
 	again := map[string]string{}
-	split := func(name string, raw []byte) {
+	for name, raw := range file.Defs {
 		again[name+".json"] = regexp.MustCompile(`"#/\$defs/([^/"]+)([^"]*)"`).ReplaceAllStringFunc(string(raw), func(ref string) string {
 			to, place, inside := strings.Cut(strings.Trim(strings.TrimPrefix(ref, `"#/$defs/`), `"`), "/")
 			if !inside {
@@ -131,14 +121,6 @@ func TestBundledSchemasCanBeReadAgain(t *testing.T) {
 			return `"#/` + place + `"`
 		})
 	}
-	for name, raw := range file.Defs {
-		split(name, raw)
-	}
-	for name, raw := range file.Schemas {
-		if _, there := file.Defs[name]; !there {
-			split(name, raw)
-		}
-	}
 	got, problems := readFiles(t, again)
 	if len(problems) > 0 {
 		t.Fatal(problems)
@@ -147,7 +129,7 @@ func TestBundledSchemasCanBeReadAgain(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
-	delete(want.Schemas, "secret") // no use reaches these two
+	delete(want.Schemas, "secret") // nothing named reaches these two
 	delete(want.Schemas, "person")
 	if g, w := slices.Sorted(maps.Keys(got.Schemas)), slices.Sorted(maps.Keys(want.Schemas)); !slices.Equal(g, w) {
 		t.Fatalf("there are %v, want %v", g, w)
@@ -187,7 +169,7 @@ func TestBundleRefusesAPartInNoPlaceForASchema(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	if _, err := Bundle(in, []string{"address"}); err != nil {
-		t.Errorf("a schema that is not in use matters: %v", err)
+		t.Errorf("a schema that is not asked for matters: %v", err)
 	}
 	if _, err := Bundle(in, []string{"other"}); fmt.Sprint(err) != `there is no schema "other"` {
 		t.Errorf("got %v", err)

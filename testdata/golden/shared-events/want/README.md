@@ -390,8 +390,8 @@ doesn't look again at a subscriber that is there, so to take leave away from som
 
 - A `*` in a path or a name stands for any characters, also for a `/`. A path is also for the paths under it.
 - The files `events/<bus>.json` beside this one have the name, the fields and the data classification of each of these events, for the
-  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12. Every `$ref` in
-  one leads to `$defs` at the top of the same file.
+  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12: its `schema`
+  leads to `$defs` at the top of the same file, and so does every other `$ref`.
 - A project that renames an event or a field breaks those who listen, and no alarm here tells. Look at the changes of that
   file in each pull request.
 

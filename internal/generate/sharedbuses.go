@@ -82,15 +82,20 @@ type eventsFile struct {
 	Project string                 `json:"project"`
 	Bus     string                 `json:"bus"`
 	Events  map[string]sharedEvent `json:"events"`
-	// Defs is the schemas that those of the events refer to, each once.
+	// Defs is the schemas of the events and all that they refer to, by their names. They are JSON Schema 2020-12.
 	Defs map[string]json.RawMessage `json:"$defs,omitempty"`
 }
 
 type sharedEvent struct {
 	DataClassification string `json:"data_classification,omitempty"`
 	eventPart
-	// Schema is JSON Schema 2020-12, if the event has one. Every $ref in it leads to $defs at the top of the file.
-	Schema json.RawMessage `json:"schema,omitempty"`
+	Schema *schemaRef `json:"schema,omitempty"`
+}
+
+// schemaRef leads to the event's schema in Defs. It is never written out here, so that its name is always in the file: a listener
+// names its type in Go after it.
+type schemaRef struct {
+	Ref string `json:"$ref"`
 }
 
 // eventPart is the names of the fields of an event, or of a part of one. One with neither is a value, or something that rdk
@@ -123,30 +128,26 @@ func addEventsFiles(defs []parse.Definition, ctx Context, set *repofs.FileSet) e
 	on := connect.EventsOn(defs, kind.Lookup)
 	for _, d := range sharedBuses(defs) {
 		file := eventsFile{Version: eventsFileVersion, Project: projectOf(defs), Bus: d.Name, Events: map[string]sharedEvent{}}
-		schemaOf := map[string]string{} // by the event
+		var schemas []string
 		for _, p := range sharedbus.Of(d) {
 			for _, name := range p.Events {
 				i := slices.IndexFunc(on[d.Name], func(e connect.SentEvent) bool { return e.Name == name })
 				if i < 0 {
 					return fmt.Errorf("%s: internal error: %q shares the event %q, which nothing sends", d.File, d.Name, name)
 				}
-				file.Events[name] = sharedEvent{DataClassification: sharedbus.Class(d, name), eventPart: partOf(on[d.Name][i].Shape)}
+				e := sharedEvent{DataClassification: sharedbus.Class(d, name), eventPart: partOf(on[d.Name][i].Shape)}
 				if s := on[d.Name][i].Schema; s != "" {
-					schemaOf[name] = s
+					e.Schema = &schemaRef{"#/$defs/" + s}
+					schemas = append(schemas, s)
 				}
-			}
-		}
-		if len(schemaOf) > 0 {
-			bundled, defs, err := ctx.Bundled(slices.Collect(maps.Values(schemaOf)))
-			if err != nil {
-				return err
-			}
-			for name, of := range schemaOf {
-				e := file.Events[name]
-				e.Schema = bundled[of]
 				file.Events[name] = e
 			}
-			file.Defs = defs
+		}
+		if len(schemas) > 0 {
+			var err error
+			if file.Defs, err = ctx.Bundled(schemas); err != nil {
+				return err
+			}
 		}
 		if err := set.JSON(repofs.Managed("events/"+d.Name+".json"), file); err != nil {
 			return err
@@ -170,8 +171,8 @@ doesn't look again at a subscriber that is there, so to take leave away from som
 
 - A ` + "`*`" + ` in a path or a name stands for any characters, also for a ` + "`/`" + `. A path is also for the paths under it.
 - The files ` + "`events/<bus>.json`" + ` beside this one have the name, the fields and the data classification of each of these events, for the
-  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12. Every ` + "`$ref`" + ` in
-  one leads to ` + "`$defs`" + ` at the top of the same file.
+  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12: its ` + "`schema`" + `
+  leads to ` + "`$defs`" + ` at the top of the same file, and so does every other ` + "`$ref`" + `.
 - A project that renames an event or a field breaks those who listen, and no alarm here tells. Look at the changes of that
   file in each pull request.
 
