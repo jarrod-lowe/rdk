@@ -137,11 +137,11 @@ func providerMirror(t *testing.T, tf string) string {
 // in the part that has the slow tests of other packages. Go runs four tests of a package at once
 // in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
-	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges"},
+	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges", "TestANameAndThePlanOfACDNChangeTogether"},
 	2: {"TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestANameForAnAPIComesAndGoes"},
 	3: {"TestAStoppedQueueStaysStopped", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd", "TestScheduledTestsThroughTheirChanges", "TestANameForACDNComesAndGoes"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
-	5: {"TestAFunctionGetsItsVariablesInOneApply", "TestALoginNameLeavesAnotherAccountsZone", "TestANameAndThePlanOfACDNChangeTogether"},
+	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestAFunctionGetsItsVariablesInOneApply", "TestALoginNameLeavesAnotherAccountsZone"},
 	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestASiteAndItsLoginNameStartTogether", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo"},
 }
 
