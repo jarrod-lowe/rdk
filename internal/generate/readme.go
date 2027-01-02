@@ -976,7 +976,7 @@ func deploySection(envs []naming.Environment, testLoginPools, functions []string
 		first = "../pipeline/app-settings.sh \"$env\" \"$settings\" && "
 	}
 	if len(functions) > 0 {
-		first += "../pipeline/versions.sh \"$env\" --publish && "
+		first += "../pipeline/canary.sh \"$env\" --prepare && ../pipeline/versions.sh \"$env\" --publish && "
 	}
 	if hasDashboard {
 		b.WriteString("plans=$(mktemp -d)\n")
@@ -1000,8 +1000,9 @@ func deploySection(envs []naming.Environment, testLoginPools, functions []string
 		b.WriteString("deleted at the end. Terraform then makes another, and asks before it applies that one.\n\n")
 	}
 	if len(functions) > 0 {
-		b.WriteString("`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped\n")
-		b.WriteString("halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.\n\n")
+		b.WriteString("`canary.sh` and `versions.sh` repair what an earlier deployment left, if it stopped halfway: calls that are\n")
+		b.WriteString("split between two versions of a function, and a version that was not made. They are before the plan, as\n")
+		b.WriteString("Terraform has to see that. Otherwise they change nothing.\n\n")
 	}
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	if len(testLoginPools) > 0 {
@@ -1011,7 +1012,10 @@ func deploySection(envs []naming.Environment, testLoginPools, functions []string
 		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh\" \"$env\"\n```\n")
 	}
 	if len(functions) > 0 {
-		b.WriteString("\nThen delete the old versions of your functions, as the pipeline does, or leave that to its next\n")
+		b.WriteString("\nThen give callers the new versions of your functions (see New code of functions). **Without this they stay on\n")
+		b.WriteString("the old code.** It takes as long as the waits of the rollout, so leave it running:\n\n")
+		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/canary.sh\" \"$env\"\n```\n")
+		b.WriteString("\nIf that went well, delete the old versions of your functions, as the pipeline does, or leave that to its next\n")
 		b.WriteString("deployment:\n\n")
 		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh\" \"$env\"\n```\n")
 	}

@@ -78,49 +78,26 @@ read_outputs() {
   [ "$(jq -s length "$outputs" 2>/dev/null)" = 1 ] || stop "what Terraform gave for the tests of $name is not JSON, or not what rdk writes"
 }
 
-# problem says that a definition's tests failed. The others still run.
+# problem says that a definition's tests failed. The others still run. The run's summary has it too: after a bypass
+# nothing else may stop.
 problem() {
   if [ -n "$in_pipeline" ]; then
     printf '::error::%s\n' "$(annotation_escape "$1")"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$(markdown_escape "$1")" >>"$GITHUB_STEP_SUMMARY"
   else
     printf 'error: %s\n' "$1"
   fi
 }
 
 # assume <definition> <name of the session> gets credentials of the definition's own role, for the
-# variables AWS_... of the caller: AWS changes GitHub's token for them. The role may have been made a
-# moment ago, and it takes AWS a while to know it everywhere, so this is tried for two minutes.
+# variables AWS_... of the caller: AWS changes GitHub's token for them.
 # shellcheck disable=SC2154 # region is set by choose_environment, and work by the script
 assume() {
-  local role token credentials error try=0
+  local role status=0
   role=$(jq -er --arg n "$1" '.[$n].role_arn' "$outputs") || stop "there is no role for the tests $1"
-  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] ||
-    stop "GitHub gives this job no token for AWS: it needs the permission id-token: write"
-  # The secret is in curl's standard input, and not in its arguments, which every process sees.
-  token=$(printf 'header = "Authorization: bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
-    curl -sS --fail --retry 3 --max-time 30 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" |
-    jq -er '.value | select(type == "string")') || stop "could not get the job's token from GitHub"
-  printf '::add-mask::%s\n' "$token"
-  (umask 077 && printf '%s' "$token" >"$work/token")
-  while :; do
-    if credentials=$(aws sts assume-role-with-web-identity --role-arn "$role" --role-session-name "$2" \
-      --web-identity-token "file://$work/token" --duration-seconds 900 --region "$region" --output json 2>"$work/error"); then
-      break
-    fi
-    try=$((try + 1))
-    if [ "$try" -ge 9 ]; then
-      error=$(tr '\n' ' ' <"$work/error")
-      stop "AWS does not let this job use the role of the tests $1 in $name: it trusts only a job of this repository, on main, in the GitHub environment rdk-tests-$name. AWS says:$error"
-    fi
-    sleep 15
-  done
-  rm -f -- "$work/token"
-  local nothing="AWS gave no credentials for the role of the tests $1"
-  AWS_ACCESS_KEY_ID=$(jq -er '.Credentials.AccessKeyId' <<<"$credentials") || stop "$nothing"
-  AWS_SECRET_ACCESS_KEY=$(jq -er '.Credentials.SecretAccessKey' <<<"$credentials") || stop "$nothing"
-  AWS_SESSION_TOKEN=$(jq -er '.Credentials.SessionToken' <<<"$credentials") || stop "$nothing"
-  printf '::add-mask::%s\n' "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN"
-  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  login_as "$role" "$2" "$region" "$work" || status=$?
+  [ "$status" -ne 2 ] ||
+    stop "AWS does not let this job use the role of the tests $1 in $name: it trusts only a job of this repository, on main, in the GitHub environment rdk-tests-$name. AWS says:$login_problem"
+  [ "$status" -eq 0 ] || stop "$login_problem"
   export AWS_REGION=$region
-  unset AWS_PROFILE ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 }

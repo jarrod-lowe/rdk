@@ -1789,8 +1789,8 @@ Resources:
               - kms:Decrypt
               - kms:GenerateDataKey
               # AppSync asks a function if someone may listen, EventBridge Scheduler starts one (DD-70), and a
-              # step of a step function is one (DD-80), each with a role that rdk's module makes. That role
-              # has this boundary, and a policy that names the functions.
+              # step of a step function is one (DD-80), and the pipeline starts the tests of new code (DD-86), each
+              # with a role that rdk's module makes. That role has this boundary, and a policy that names the functions.
               - lambda:InvokeFunction
               # What a function that handles a queue needs, and what connections to queues grant
               # (DD-44). Lambda receives and deletes messages with the function's own role.
@@ -1874,11 +1874,14 @@ Resources:
           # What connections to APIs grant. AWS has no tags to ask for here, and an API's id
           # is not known yet, so this is every HTTP API in the account and region: only
           # the function's own policy says which, and which calls. A REST API cannot have
-          # a stage of this name.
+          # a stage of the first name. The second is where the pipeline tries new code (DD-86), and any API
+          # can have one of that name.
           - Sid: CallApis
             Effect: Allow
             Action: execute-api:Invoke
-            Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+            Resource:
+              - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+              - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/canary/*
           # What connections to live updates grant (DD-60). AWS ignores tags for this one (measured), and
           # an API's id is not known yet, so the namespace's name holds it. The function's own policy
           # says which API.
@@ -1918,7 +1921,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "41"
+    Value: "42"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

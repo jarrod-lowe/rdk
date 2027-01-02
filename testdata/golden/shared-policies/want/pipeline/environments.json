@@ -7,8 +7,8 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
-      "roles_version": 41,
+      "roles_template_sha256": "4e0274a7d6e751486ecc725ff7aa3d200ccb7a685808b0f3bd80be19f840b908",
+      "roles_version": 42,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
@@ -16,7 +16,19 @@
       "parameter_path": "/demo/dev/",
       "published_path": "/published/dev/",
       "project_published_path": "/published/dev/demo/",
-      "versions_kept": 10
+      "versions_kept": 10,
+      "rollout": {
+        "name": "quick",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 1,
+            "wait_seconds": 0
+          }
+        ],
+        "alarms_already_on": "ignore"
+      }
     },
     {
       "name": "prod",
@@ -24,8 +36,8 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod/terraform.tfstate",
       "stack": "demo-prod-rdk-bootstrap",
-      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
-      "roles_version": 41,
+      "roles_template_sha256": "4e0274a7d6e751486ecc725ff7aa3d200ccb7a685808b0f3bd80be19f840b908",
+      "roles_version": 42,
       "plan_role": "demo-prod-rdk-plan",
       "apply_role": "demo-prod-rdk-apply",
       "role_path": "/rdk/demo/prod/",
@@ -34,6 +46,28 @@
       "published_path": "/published/prod/",
       "project_published_path": "/published/prod/demo/",
       "versions_kept": 10,
+      "rollout": {
+        "name": "careful",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 2,
+            "wait_seconds": 20
+          },
+          {
+            "share": 10,
+            "test_runs": 5,
+            "wait_seconds": 60
+          },
+          {
+            "share": 50,
+            "test_runs": 5,
+            "wait_seconds": 60
+          }
+        ],
+        "alarms_already_on": "ignore"
+      },
       "missing_reviewers": "warn",
       "different_reviewers": "warn"
     },
@@ -43,8 +77,8 @@
       "account_name": "workloads-dev",
       "state_key": "demo/stage/terraform.tfstate",
       "stack": "demo-stage-rdk-bootstrap",
-      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
-      "roles_version": 41,
+      "roles_template_sha256": "4e0274a7d6e751486ecc725ff7aa3d200ccb7a685808b0f3bd80be19f840b908",
+      "roles_version": 42,
       "plan_role": "demo-stage-rdk-plan",
       "apply_role": "demo-stage-rdk-apply",
       "role_path": "/rdk/demo/stage/",
@@ -52,7 +86,29 @@
       "parameter_path": "/demo/stage/",
       "published_path": "/published/stage/",
       "project_published_path": "/published/stage/demo/",
-      "versions_kept": 10
+      "versions_kept": 10,
+      "rollout": {
+        "name": "careful",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 2,
+            "wait_seconds": 20
+          },
+          {
+            "share": 10,
+            "test_runs": 5,
+            "wait_seconds": 60
+          },
+          {
+            "share": 50,
+            "test_runs": 5,
+            "wait_seconds": 60
+          }
+        ],
+        "alarms_already_on": "ignore"
+      }
     }
   ],
   "all": [

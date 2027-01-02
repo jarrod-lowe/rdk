@@ -2071,7 +2071,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, and 41 since DD-84). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, 41 since DD-84, and 42 since DD-86). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -4321,7 +4321,7 @@ connections:
 
 - **A kind of its own, and not a setting on `deploy-tests`** (the user's). One package makes the code for both, and the tests use the same package, so what a project learnt for one holds for the other.
 - **Its function has no versions** (DD-83), as only its own schedule calls it.
-- **The pipeline does not run them, and they stop no deployment.** It still compiles, lints and checks them, as all Go code of the project.
+- **The pipeline does not run them, and they stop no deployment.** (Since DD-86 it does, in a second function, for those that call an API of the project: they test new code, and can end its rollout.) It still compiles, lints and checks them, as all Go code of the project.
 - **`rdk-managed/build` compiles them,** and a small program of rdk's runs them in Lambda. A run passes and fails by the rules of `deploy-tests.sh`.
 - **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
   money. Two failures in a row set the alarm off.
@@ -4366,6 +4366,8 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 **Decision (the user's, 2027-01-01).** Every `kind: lambda` has numbered versions in AWS, and a name, `live`, that points at the newest. All that calls a function calls `live`. No setting turns it on. The design is
 `docs/superpowers/specs/2027-01-01-function-versions-design.md`.
 
+**DD-86 changed two things here.** The pipeline moves `live`, and Terraform points another name, `canary`, at the newest version. A function's alarm counts the calls to `live` only.
+
 - **Callers stay on the old version until the new one is complete.** AWS changes a function's settings and its code in two steps, and a call in between could meet one without the other.
 - **The output `function_arn` is the address of `live`,** so custom Terraform and the addresses published for other projects get it with no change of their own. `function_name` stays the bare name.
 - **A permission has the function and `live` apart.** The provider reads the function back without its alias, so the two in one would replace the permission in every deployment.
@@ -4382,7 +4384,7 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 - **No role changes,** and `RolesVersion` stays.
 
 **Not chosen.** A setting for each function, as nothing is gained without versions. Jobs of a step function that keep the code that they started with, as a job can run for a year and its version would be gone. Going back
-automatically, which belongs to canary deployments (B17).
+automatically, which came with DD-86.
 
 **Residual risk / still open.**
 
@@ -4482,6 +4484,59 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 - **The copies of a shared policy are committed,** with the account number if there is one.
 - **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
 - **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.
+
+---
+
+## DD-86 — New code of a function gets its calls step by step
+
+**Decision (the user's, 2027-01-02).** New code of a function gets no calls at first, then a share, then all. If an alarm of the project goes off on the way, the pipeline gives every call back to the old code. A `policy/rollout`
+has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. All three parts are built: the steps with the alarms, the tests on the new version, and the bypass.
+
+- **`scheduled-tests` that call an API of the project test the new version too,** once for each test run of a step. Each such definition gets a second function from the same build, which calls the stage `canary`. It has a role and a log of its own, so the
+  alarm on passed runs isn't fed, and the normal tests can't reach the new version.
+  - **A role for each definition starts it,** made with the function. It trusts only this repository's job for that GitHub environment, on `main`, and may only start that one function. The deploy role is still denied every `lambda:Invoke*`. One role for all of
+    an environment's tests would be another resource with no definition of its own, and wider.
+  - **All tests of the definition run,** also those of a site or of another API. To leave some out would need a choice in the tests, which don't change.
+  - **The function waits for AWS like the tests after a deployment do,** up to 2 minutes, as the permission for the new stage can be a minute old. So it has 2 minutes more than the normal one: 4, or 10 with a login.
+  - **A failure is run again at once, and the second makes it go back.** While tests run, the pipeline still looks at the alarms every minute. A start that AWS refuses is tried for 2 minutes first, as the role can be new.
+  - **What a test says is untrusted:** an API can have written it. It is one line of at most 600 characters, never a command for GitHub, and never markdown.
+  - **`rollout-untested` warns** if the project has an API that no such tests call. Without an API there is nothing that they could call, so only the pipeline says it then.
+- **The bypass is a run that somebody starts by hand on `main`,** with a tick and a reason (`workflow_dispatch`). `bypass.sh` is the first thing of each run: it refuses another branch, and a bypass with no reason. `canary.sh` then gives the new versions every call
+  at once, and looks at no alarm. Production goes on if the tests after a deployment failed, and not if a deployment did.
+  - **Without the tick it deploys `main` again,** as a merge does. The workflow's conditions ask for the branch `main`, where they asked for a push. A pull request's branch is never that.
+  - **The reason is anybody's text.** It is an environment variable and in no script, and the summary has it escaped. At most 1,000 characters.
+  - **It is a bypass in the audit report,** `rollout-bypassed`, with `started_by` and `run`. `rdk audit` adds it from the run's environment variables, as no file says it. So an entry there need not have a `file`. The
+    check job makes the report of a run, so what `audit.sh` sends before and after each deployment has it, and the receiver can still refuse.
+  - **To run such a run again bypasses again,** as GitHub keeps its inputs. The summary then names both people.
+- **Two names.** Terraform points `canary` at the newest version, and no longer moves `live` (`ignore_changes`). `canary.sh` moves `live`, by splitting its calls between two versions. Until the last step the old version
+  is the one that `live` names, also at 100%. So whatever dies halfway, the next deployment knows where to put it back.
+- **Two stages for each API,** `$default` and `canary`, from one resource, so neither can have a check or a limit that the other lacks. A variable of the stage, `rdk_alias`, says which name it calls.
+  - **The pipeline sets that variable before the plan** on a stage that lacks it. Terraform changes the integration before the stage, so calls would fail in between. It finds the APIs in Terraform's state, as the roles may not list them.
+  - **Only the stage `canary` may call the name `canary`.**
+  - **rdk's code takes `/canary` off the path,** in the package that answers HTTP APIs. Only for that stage.
+  - **`rdk apply` refuses a path whose first part is `canary`** (`api-path-canary`). On AWS's own address it would go to the second stage, and functions call each other there, so some calls would fail or reach new code. A warning would
+    leave a broken call in place. It is only for the project's own documents. A path that begins with a variable is fine, and can't have the value `canary` on that address.
+- **The alarms to look at are named in the environment's variables file.** So no other project's alarm counts, nor one that a module of the project's own makes. Only the state `ALARM` counts. A long wait is cut, with a look every minute.
+- **Going back is tried five times,** and if it can't be done the message says so, and not that it was. A cancelled job goes back too: GitHub signals one process only, so each script passes the signal on.
+- **The message links to what was merged since the code that runs was made,** and does not list the commits. The checkout has only the last one, and a list would need another permission or a longer checkout.
+- **A rollout ends after 45 minutes,** whatever it does. The job gets a new login to AWS before it and after it, as one is for an hour, and has 120 minutes.
+- **In the policy a rollout is named by a default only,** as an alarm's place is (DD-85). `careful`, `quick` and `immediate` are always there, and a project's own of the same name takes the place.
+- **The rollout shows as three settings of each function** in `rdk explain` and the audit report. `all_at_once` is less safe there (DD-88), in `dev` too, as `quick` looks before it moves. So is a canary with no real calls before all of them,
+  `rollout-without-real-calls`, where rdk's own rollout for that type has some. The other shares, the waits and `alarms_already_on` are not marked, as no number is less safe by itself, and `ignore` is the default.
+- **A policy is refused** if a share goes down, or if its waits are more than 30 minutes. Less than 5 minutes with real calls is a warning, if an environment has that rollout.
+- **`RolesVersion` is 42.** The boundary allows signed calls to a stage named `canary`, of any API in the account, as it can't name one. A function's own policy still does. It has 5,223 characters, where it had 5,153.
+
+**Not chosen.** What the design lists, with the reasons.
+
+**Residual risk / still open.**
+
+- **A live test ran in AWS on 2 January 2027.** The upgrade lost none of 1,603 calls, and AWS accepts a weight of 1.0. At 50%, 99 of 200 API calls, 63 of 120 queue messages and 42 of 70 async calls went to the new version, so queues and async calls follow the split.
+  With an alarm at 10%, every call was back 58 seconds after the first error. After a SIGTERM it took less than 5 seconds, and after a real cancel on GitHub 2 seconds. On GitHub the starter role worked too, and a bypass reached production past a failed test. The test also found that AWS refuses
+  the apply role `describe-alarms` with composite alarms among the types, so rdk asks for metric alarms only.
+- **Alarms count old and new code together,** so a fault of the old code can make a rollout go back.
+- **An API's second address is open to whoever may call the first.** It always leads to the newest version, also after a rollout that went back.
+- **A test run is one connection that waits for up to 10 minutes.** A network between GitHub and AWS could cut it, which counts as a failure. Nobody has tried it.
+- The other kinds are [B60](backlog.md#b60-rollouts-for-things-other-than-functions).
 
 ---
 

@@ -159,12 +159,18 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "watch": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
-	got, tagged, pools, limited := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}
+	got, tagged, pools, limited, canary := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}, map[string]any{}
 	for _, r := range planOf(t, tf, work) {
 		module := strings.Split(r.Address, ".")[1]
 		if r.Address == "module."+module+".aws_iam_role_policy.regions[0]" {
 			text, _ := r.Values["policy"].(string)
 			limited[module] = jsonOf(t, text)
+			continue
+		}
+		// The same limit for the tests of new versions (DD-86).
+		if r.Address == "module."+module+".aws_iam_role_policy.canary_regions[0]" {
+			text, _ := r.Values["policy"].(string)
+			canary[module] = jsonOf(t, text)
 			continue
 		}
 		got[r.Address] = r.Values
@@ -199,6 +205,10 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 				r.Values["tags"] = nil
 			}
 		}
+	}
+
+	if diff := cmp.Diff(map[string]any{"watch": limited["watch"]}, canary); diff != "" || canary["watch"] == nil {
+		t.Errorf("the tests of new versions have another limit on Regions than the others:\n%s", diff)
 	}
 
 	without := map[string]map[string]any{}

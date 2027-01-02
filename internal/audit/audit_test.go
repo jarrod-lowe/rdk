@@ -486,7 +486,7 @@ func TestEveryBypassOfAFieldHasAGroup(t *testing.T) {
 			look(f)
 		}
 	}
-	for _, f := range slices.Concat(schema.DataStatementFields(), policy.AuditFields(), []schema.Field{policy.SendField(), policy.PlaceField(), policy.AuditPlaceField()}) {
+	for _, f := range slices.Concat(schema.DataStatementFields(), policy.AuditFields(), []schema.Field{policy.SendField(), policy.PlaceField(), policy.AuditPlaceField(), policy.RolloutField()}) {
 		look(f)
 	}
 }
@@ -555,6 +555,80 @@ What rdk can't see
 	}
 	if got := (Report{}).Text(); got != "Nothing that rdk can see is less safe than its own defaults." {
 		t.Errorf("without bypasses: %q", got)
+	}
+}
+
+// A rollout is compared with the one that rdk has for the same type of environment.
+func TestARolloutIsLessSafeThanRdksForItsType(t *testing.T) {
+	canary := func(shares ...string) string {
+		out := "{ strategy: canary, steps: ["
+		for _, s := range shares {
+			out += "{ share: " + s + ", test_runs: 3, wait_after_each: 2 minutes }, "
+		}
+		return out + "] }"
+	}
+	for name, c := range map[string]struct{ rollouts, defaults, want string }{
+		"rdk's own":                   {"", "", "[]"},
+		"quick for production":        {"", "{ prod: quick }", "[rollout-without-real-calls rollout.steps [prod]]"},
+		"immediate everywhere":        {"", "{ default: immediate }", "[rollout-all-at-once rollout.strategy [dev prod]]"},
+		"immediate for dev":           {"", "{ dev: immediate }", "[rollout-all-at-once rollout.strategy [dev]]"},
+		"only tests, everywhere":      {canary("0%", "0%"), "{ default: own }", "[rollout-without-real-calls rollout.steps [prod]]"},
+		"any real calls, everywhere":  {canary("0%", "1%"), "{ default: own }", "[]"},
+		"every call while it watches": {canary("100%"), "{ prod: own }", "[]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"rdk/api.yaml": function, "go.mod": "module example.com/demo\n\ngo 1.25\n"}
+			if c.defaults != "" {
+				files["rdk/rollout.yaml"] = "kind: policy/rollout\nname: rollout\ndescription: d\ndefaults: { rollout: " + c.defaults + " }\n"
+			}
+			if c.rollouts != "" {
+				files["rdk/rollout.yaml"] += "rollouts: { own: " + c.rollouts + " }\n"
+			}
+			got := []string{}
+			for _, b := range report(t, with(files)).Bypasses {
+				if b.File != "rdk/rollout.yaml" || b.Setting == "rollout.strategy" && b.Resource != "" {
+					t.Errorf("%+v", b)
+				}
+				got = append(got, fmt.Sprint(b.Type, " ", b.Setting, " ", b.Environments))
+			}
+			if fmt.Sprint(got) != c.want {
+				t.Errorf("%v, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// A run of the pipeline that bypasses the rollout is in its report, and no file says it.
+func TestARunThatBypassesTheRollout(t *testing.T) {
+	run := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "RDK_BYPASS": "true", "RDK_BYPASS_REASON": " prod is\ndown\x1b[31m <b> ",
+		"GITHUB_ACTOR": "jo", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "acme-org/demo", "GITHUB_RUN_ID": "42"}
+	in := func(change map[string]string) Report {
+		r := report(t, with(nil))
+		r.InRun(func(name string) string {
+			if v, ok := change[name]; ok {
+				return v
+			}
+			return run[name]
+		})
+		return r
+	}
+	r := in(nil)
+	want := Bypass{Type: "rollout-bypassed", StartedBy: "jo", Run: "https://github.com/acme-org/demo/actions/runs/42", Reason: reason("prod is down[31m <b>")}
+	if len(r.Bypasses) != 1 || !reflect.DeepEqual(r.Bypasses[0], want) {
+		t.Fatalf("%+v", r.Bypasses)
+	}
+	out, err := r.JSON()
+	if err != nil || strings.Contains(string(out), `"file":""`) {
+		t.Errorf("%v, %s", err, out)
+	}
+	const text = "\nDeployment\n  this run gives new code every call at once, whatever the policy and the alarms say. Started by jo\n    https://github.com/acme-org/demo/actions/runs/42\n    reason: prod is down[31m <b>\n"
+	if !strings.Contains(r.Text()+"\n", text) {
+		t.Errorf("%s", r.Text())
+	}
+	for name, change := range map[string]map[string]string{"a laptop": {"GITHUB_ACTIONS": ""}, "a merge": {"GITHUB_EVENT_NAME": "push"}, "another branch": {"GITHUB_REF": "refs/heads/x"}, "not ticked": {"RDK_BYPASS": "false"}} {
+		if r := in(change); len(r.Bypasses) != 0 {
+			t.Errorf("%s: %+v", name, r.Bypasses)
+		}
 	}
 }
 

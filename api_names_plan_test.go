@@ -185,7 +185,7 @@ func apiWithName(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	_, name, found := strings.Cut(string(whole), "# A name of our own")
-	name, _, ends := strings.Cut(name, "# AWS counts the answers")
+	name, _, ends := strings.Cut(name, "# AWS counts every answer")
 	if !found || !ends {
 		t.Fatal("the module's name is not where it was")
 	}

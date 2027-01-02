@@ -23,6 +23,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -381,6 +382,9 @@ func itemsOf(d parse.Definition) []item {
 	for _, f := range k.Schema().ForAll {
 		out = append(out, item{path: []string{f.Name}, field: f, from: policy.Prefix + d.Kind, forPipeline: true})
 	}
+	if d.Kind == lambda.Name {
+		out = append(out, rolloutItems()...)
+	}
 	return out
 }
 
@@ -451,6 +455,9 @@ type defaultValues map[string]map[string]byType
 // block and by name, and the defaults by setting.
 type rules struct {
 	entries map[string]map[string]map[string]entry
+	// rollouts are what the policies for them define, by name. They are not among the entries, as their
+	// settings are not by type of environment.
+	rollouts map[string]rollout
 	// defaults are those of the repository's own policies, and shared those of each source of
 	// shared ones, by the source's name.
 	defaults defaultValues
@@ -545,6 +552,9 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 		return r.entrySays(d, i, typ)
 	}
 	f := i.field
+	if i.from == policy.Rollout {
+		return r.rolloutSays(i, typ)
+	}
 	if i.from != "" {
 		return append(r.defaultsOf([]string{i.from}, f.Name, typ), Value{Value: f.RdkDefault})
 	}
@@ -724,7 +734,7 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 			}
 		}
 	}
-	return table, ds
+	return table, append(ds, r.shortRollouts(defs, envs)...)
 }
 
 // readRules collects what every policy says, and checks it: the repository's own, and those that its
@@ -747,9 +757,12 @@ func readRules(defs []parse.Definition, envs []naming.Environment) (rules, []dia
 	policies = append(policies, defs...)
 	r.entries, more = readEntries(policies, envs)
 	ds = append(ds, more...)
+	r.rollouts, more = readRollouts(policies)
+	ds = append(ds, more...)
 	r.defaults, more = readDefaults(defs, envs)
 	ds = append(ds, more...)
 	ds = append(ds, r.checkDefaults(policies)...)
+	ds = append(ds, r.checkRollouts(policies)...)
 	return r, append(ds, r.checkSources()...)
 }
 
@@ -760,7 +773,10 @@ func CheckShared(policies []parse.Definition) []diag.Diagnostic {
 	var ds, more []diag.Diagnostic
 	r.entries, ds = readEntries(policies, nil)
 	_, more = readDefaults(policies, nil)
-	return append(append(ds, more...), r.checkDefaults(policies)...)
+	ds = append(ds, more...)
+	r.rollouts, more = readRollouts(policies)
+	ds = append(ds, more...)
+	return append(append(ds, r.checkDefaults(policies)...), r.checkRollouts(policies)...)
 }
 
 // checkSources checks that no two sources give a default for the same setting and type, unless the
@@ -1085,6 +1101,9 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 // and retention for retention. It is false for a block whose values are not by type of environment, which
 // is any that the kind that the policy is about does not give it (see policy.New).
 func entryName(policyKind, block string) (string, bool) {
+	if policyKind == policy.Rollout {
+		return "", false // see rules.rollouts
+	}
 	if _, about := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); about && block == sizesBlock {
 		return size, true
 	}
@@ -1097,13 +1116,16 @@ func entryName(policyKind, block string) (string, bool) {
 }
 
 // entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, or the
-// policy's own if it is about the whole project, or about what every kind can have.
+// policy's own if it is about the whole project, about what every kind can have, or policy.Rollout.
 func entriesOf(policyKind string) []schema.Field {
 	if _, place, ok := policy.Whole(policyKind); ok {
 		return []schema.Field{place}
 	}
 	if own := policy.General(policyKind); len(own) > 0 {
 		return own
+	}
+	if policyKind == policy.Rollout {
+		return []schema.Field{policy.RolloutField()}
 	}
 	about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
 	if !ok {
@@ -1114,10 +1136,10 @@ func entriesOf(policyKind string) []schema.Field {
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
 // A policy that is about none of a kind of resource, the whole project (policy.Whole) and what every kind can have
-// (policy.General) has none: what is in it is for its own kind to say.
+// (policy.General) has none, but for policy.Rollout: what is in it is for its own kind to say.
 func defaultsIn(d parse.Definition) map[string]any {
 	_, about := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix))
-	if _, _, whole := policy.Whole(d.Kind); !about && !whole && len(policy.General(d.Kind)) == 0 {
+	if _, _, whole := policy.Whole(d.Kind); !about && !whole && len(policy.General(d.Kind)) == 0 && d.Kind != policy.Rollout {
 		return nil
 	}
 	out, _ := d.Attrs["defaults"].(map[string]any)

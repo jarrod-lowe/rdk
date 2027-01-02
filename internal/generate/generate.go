@@ -105,7 +105,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+sharedSchemasSection(defs)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+schemaRulesSection(rules)+alarmsSection(defs, envs, given)+auditSection(envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), sharedKinds(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+sharedSchemasSection(defs)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+schemaRulesSection(rules)+alarmsSection(defs, envs, given)+auditSection(envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+rolloutsSection(envs, namesOfKind(defs, lambda.Name), given)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), sharedKinds(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -185,6 +185,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		for i := range pipe.Environments {
 			e := &pipe.Environments[i]
 			e.VersionsKept, _ = given.ForAll(lambda.Name, lambda.VersionsKept, e.Type).Value.(int)
+			e.Rollout = rolloutOf(given.Rollout(e.Type))
 		}
 	}
 	for i := range pipe.Environments {
@@ -194,6 +195,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			e.MissingReviewers, e.DifferentReviewers = given.PullRequest(policy.MissingReviewers, e.Type), given.PullRequest(policy.DifferentReviewers, e.Type)
 		}
 	}
+	pipe.CanaryTests = canaryTests(defs)
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
@@ -436,6 +438,19 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 	return slices.Compact(out)
 }
 
+// canaryTests is the names of the definitions whose tests the pipeline runs on new versions, sorted.
+func canaryTests(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if t, ok := k.(kind.CanaryTester); ok && t.TestsNewVersions(d.Attrs) {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // namesOf is the names of the definitions whose kinds can do something, sorted.
 func namesOf[Can any](defs []parse.Definition) []string {
 	var out []string
@@ -487,7 +502,7 @@ func sharedKinds(defs []parse.Definition) string {
 
 // trustsRepository reports whether there is a role that the pipeline's jobs for tests use.
 func trustsRepository(defs []parse.Definition) bool {
-	return len(namesOf[kind.DeployTester](defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
+	return len(namesOf[kind.DeployTester](defs))+len(canaryTests(defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
 		k, _ := kind.Lookup(d.Kind)
 		_, tests := k.(kind.BrowserTester)
 		return tests && !connect.WithoutRole(d, defs, kind.Lookup)
@@ -682,4 +697,13 @@ func vendorModule(name string, fsys fs.FS, set *repofs.FileSet) error {
 		}
 		return set.Bytes(repofs.Managed(path.Join("terraform/modules", name, p)), content)
 	})
+}
+
+// rolloutOf is a rollout for the pipeline's own list.
+func rolloutOf(r settings.Rollout) *pipeline.Rollout {
+	out := &pipeline.Rollout{Name: r.Name, Strategy: r.Strategy, AlarmsAlreadyOn: r.AlarmsAlreadyOn}
+	for _, s := range r.Steps {
+		out.Steps = append(out.Steps, pipeline.RolloutStep(s))
+	}
+	return out
 }

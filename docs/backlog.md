@@ -271,49 +271,33 @@ Policies that several repositories share are built (DD-79). What is left:
 - **A run from a person's own computer,** as `deploy-tests.sh` has. Until then, only the function runs them.
 - **What its live tests did not show:** two runs that hold a secret of the same login at once, and a site, an API or a login page with a name of its own.
 
-## B17: Canary deployments
+## B60: Rollouts for things other than functions
 
-**Why.** A deployment changes everything for every caller at once. A fault that the tests did not find then reaches everyone,
-and the way back is another commit and another deployment.
+**Why.** Canary deployments (DD-86) are for functions only. All else that a deployment changes still reaches everyone at once, and doesn't
+go back by itself.
 
-**What it does.** A change gets a small part of the real use first. If it does well for a while, it gets the rest. If not, all
-use goes back to what was there before, with nobody having to act. This is for whatever a deployment changes, and not only
-for functions.
+**What it does.** More kinds follow the same `policy/rollout`: a share of the use first, tests and alarms on the way, and back to what was there if it does
+badly. A kind that cannot says so, as the plan does for all of them now.
 
-**What it touches.** Every kind, each of which would say how it can be changed little by little, or that it cannot. What AWS
-offers differs:
+**What it touches.** AWS has something different for each, or nothing:
 
-- **Functions:** each has numbered versions, and everything that rdk connects to it calls the name `live`, which points at the newest
-  ([DD-83](design-decisions.md#dd-83--versions-of-functions)). Lambda can split the calls to `live` between two versions, so no caller has to change. Each deployment
-  points `live` at the newest version, so that would have to leave it alone while a canary runs. An alarm counts a function as a whole, and would have to tell the two versions apart.
-- **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
-  for REST APIs only, and rdk makes HTTP APIs. It would take two APIs, or two stages, and something in front that splits the calls.
-- **Web sites** (`kind: cdn`): CloudFront can send a share of the visitors to a second, staging distribution.
-- **Queues, schedules and events:** nothing splits these by itself, except through the alias of the function that they call.
-- **Tables, buckets and user pools:** there is one, and it holds data. It cannot be split, so a change has to suit the old and
-  the new code together.
-- **Roles and permissions:** both versions of a function have the same role. To try a narrower one on a few calls takes a second function.
-- **Raw Terraform:** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
-
-It also touches the pipeline, which would wait for the result, and Terraform, which must not see the moving split as a change
-to undo. An alarm has to say that the change is bad. That of `scheduled-tests` (DD-82) could be one.
+- **Web sites** (`kind: cdn`). CloudFront can send up to 15% of the visitors to a second, staging distribution, and keep each visitor on one of them. It does not work with HTTP/3.
+  The files are the larger part: publishing writes over them in place, so each release would need a folder of its own. Terraform has no
+  way to make the staging distribution's settings the main one's, so the pipeline would do that.
+- **HTTP APIs.** Routes, their checks of the caller and their settings change at once. API Gateway has canary releases, and rules by header, for REST APIs only. It would take a second API and
+  something in front that splits the calls.
+- **Queues, schedules and events.** The functions that they call have a rollout already. Their own settings have none.
+- **Step functions.** AWS has versions and aliases of them, which can split new jobs between two versions. Nobody has looked at what rdk would need.
+- **Roles and permissions.** Both versions of a function have one role. To try a narrower one on a few calls takes a second function.
+- **Tables, buckets and user pools.** There is one of each, and it holds data, so it cannot be split. A change has to suit the old and the new code together.
+- **Raw Terraform.** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
 
 **Open questions.**
 
-- Whether each resource moves by itself, or a whole deployment does: a second copy of what can be copied, with one split at the
-  front. The second keeps an API and its functions in step, and costs more to build.
-- Which kinds come first, and how `rdk apply` or the plan says that a change is one that reaches everyone at once.
-- What does the moving. AWS CodeDeploy can do it for functions, and goes back when an alarm goes off, but not for the
-  other kinds here. The pipeline could do it for all, and would pay for GitHub minutes while it waits.
-- How a fault is seen with little traffic. A tenth of a few calls an hour shows nothing. The tests above could supply calls, if
-  they can be sent to the new version.
-- Whether a person stays with the old or the new from one call to the next. Lambda picks by chance for each call.
-- What going back does about data that the new code has written.
-- Whether it happens in every environment, as DD-9 suggests, with the share and the wait from a policy. In `dev` a wait slows
-  every deployment.
-- When the tests after a deploy run: on the new version before it gets any use, or after it has it all.
-- What the repository says after going back. `main` then has code that is not what runs, and the next deployment
-  must not bring the fault back unseen.
+- Which comes first. Step functions and web sites are the two that AWS can split by itself.
+- Whether a site and the API behind it move together. A new page may need a new call, and a visitor who keeps the new page can still get the old code.
+- Whether a whole deployment could move instead: a second copy of what can be copied, with one split at the front. It keeps everything in step, and costs more to build.
+- Whether `policy/rollout` has one default for all kinds, or one for each.
 
 ## B18: A firewall (AWS WAF) for whatever is on the internet
 
@@ -906,8 +890,8 @@ Not in any part: naming another repository's schema in an API's document, compar
 ## B57: A second permissions boundary
 
 **Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
-has 5,153 of IAM's 6,144 characters, so 991 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
-(DD-84) took 91 of it.
+has 5,223 of IAM's 6,144 characters, so 921 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
+(DD-84) took 91 of it, and the stage for new code (DD-86) 70.
 
 **What it does.** Roles that are not a function's get a boundary of their own. Those are the roles with which an AWS service does something for a project, such as EventBridge delivering to a queue, its Scheduler
 starting a function, AppSync asking one, or a step function calling its steps. Each of the two boundaries then leaves out what only the other's roles need.

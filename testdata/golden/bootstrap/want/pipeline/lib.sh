@@ -26,6 +26,9 @@ annotation_escape() {
   printf '%s' "$s"
 }
 
+# markdown_escape prints its argument as plain text for markdown, on one line: a backslash before every sign.
+markdown_escape() { printf '%s' "$*" | tr '[:cntrl:]' ' ' | LC_ALL=C sed 's/[[:punct:]]/\\&/g'; }
+
 # die prints a GitHub error annotation on stdout (where the runner reads it)
 # and stops the script. warn and notice print the other two kinds.
 die() {
@@ -608,6 +611,75 @@ require_own_login() {
 # deployment_str <key> prints a top-level string of the deployment's JSON.
 deployment_str() {
   jq -er --arg k "$1" '.[$k] | select(type == "string")' "$deployment_json"
+}
+
+# job_token <file> writes to the file the token that says to AWS which job this is. GitHub gives it to a job with the
+# permission id-token: write. It fails if there is none.
+job_token() {
+  local token
+  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || return 1
+  # The secret is in curl's standard input, and not in its arguments, which every process sees.
+  token=$(printf 'header = "Authorization: bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+    curl -sS --fail --retry 3 --max-time 30 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" |
+    jq -er '.value | select(type == "string")') || return 1
+  printf '::add-mask::%s\n' "$token"
+  (umask 077 && printf '%s' "$token" >"$1")
+}
+
+# use_credentials <JSON> makes what AWS gave for a job's token the login of this script, and of what it runs. It fails, and
+# changes nothing, if that is not all there.
+use_credentials() {
+  local id secret session
+  id=$(jq -er '.Credentials.AccessKeyId' <<<"$1") || return 1
+  secret=$(jq -er '.Credentials.SecretAccessKey' <<<"$1") || return 1
+  session=$(jq -er '.Credentials.SessionToken' <<<"$1") || return 1
+  printf '::add-mask::%s\n' "$secret" "$session"
+  export AWS_ACCESS_KEY_ID="$id" AWS_SECRET_ACCESS_KEY="$secret" AWS_SESSION_TOKEN="$session"
+  unset AWS_PROFILE
+}
+
+# login_as <role's ARN> <name of the session> <region> <directory> makes a role that trusts this job the login of this script for
+# 15 minutes. The role may have been made a moment ago, and it takes AWS a while to know it everywhere, so this is tried for two
+# minutes. If it fails, login_problem says why, and the status is 2 if it was AWS that refused.
+# shellcheck disable=SC2034 # the scripts that source this read login_problem
+login_as() {
+  local credentials try=0
+  login_problem="GitHub gives this job no token for AWS: it needs the permission id-token: write"
+  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || return 1
+  login_problem="could not get the job's token from GitHub"
+  job_token "$4/token" || return 1
+  until credentials=$(aws sts assume-role-with-web-identity --role-arn "$1" --role-session-name "$2" \
+    --web-identity-token "file://$4/token" --duration-seconds 900 --region "$3" --output json 2>"$4/error"); do
+    try=$((try + 1))
+    if [ "$try" -ge 9 ]; then
+      login_problem=$(tr '\n' ' ' <"$4/error")
+      return 2
+    fi
+    sleep 15 >/dev/null 2>&1
+  done
+  rm -f -- "$4/token"
+  login_problem="AWS gave no credentials for the role $1"
+  use_credentials "$credentials" || return 1
+  unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+}
+
+# bypassed says whether somebody started this run by hand, on main, to bypass the rollout. bypass.sh has checked the reason.
+bypassed() {
+  [ "${GITHUB_ACTIONS:-}" = true ] && [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "${RDK_BYPASS:-}" = true ]
+}
+
+# renew_login <environment> gets another hour of the apply role, for a job that may take longer than the login that it
+# began with. Where GitHub gives no token, as on a laptop, it changes nothing. It fails if AWS gives no login.
+renew_login() {
+  local work credentials status=0
+  if [ "${GITHUB_ACTIONS:-}" != true ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then return 0; fi
+  work=$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is not set}/rdk-login.XXXXXX") || return 1
+  { job_token "$work/token" &&
+    credentials=$(aws sts assume-role-with-web-identity --role-arn "$(deploy_get "$1" apply_role_arn)" --role-session-name rdk-apply \
+      --web-identity-token "file://$work/token" --duration-seconds 3600 --region "$(deploy_get "$1" region)" --output json) &&
+    use_credentials "$credentials"; } || status=1
+  rm -rf -- "$work"
+  return "$status"
 }
 
 # env_get <environment> <field> prints one string field of an environment in

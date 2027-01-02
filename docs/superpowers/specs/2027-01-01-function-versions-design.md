@@ -9,7 +9,7 @@ Every `kind: lambda` gets numbered versions and one fixed name, `live`, that poi
 
 - Every function has versions, with no setting to turn them on.
 - The running jobs of a step function get new code after a deployment, as DD-80 says. They don't keep the code that they started with.
-- Going back is a commit. Going back automatically belongs to canary deployments (B17).
+- Going back is a commit. Going back automatically belongs to canary deployments (DD-86).
 - The newest 10 versions of each function are kept, and a policy can change the number.
 
 ## What a project sees
@@ -33,7 +33,7 @@ cannot both give it for the same type of environment. `rdk explain` shows the nu
 | A deployment that changes a function | Replaces its code and settings for every caller | Publishes a new version, then moves `live` to it |
 | A deployment that changes nothing in it | Does nothing | Does nothing, and makes no version |
 | What callers use | The function's ARN | The function's ARN with `:live` at the end |
-| Alarm and dashboard | Count the whole function | The same. AWS also counts each version apart, which B17 can use |
+| Alarm and dashboard | Count the whole function | The same. AWS also counts each version apart, which DD-86 can use |
 | Log | One log group | The same one |
 
 AWS changes a function's settings and its code in two steps, so a call in between could meet new settings with old code. With `live`, callers stay on the old version until the
@@ -113,9 +113,9 @@ those patterns cover versions and `live`.
 
 rdk's policies also ask for tags, and AWS puts tags on a function but not on its versions or aliases. AWS's documentation does not say how it judges those. The live test showed that it goes by the tags of the function.
 
-## What is left for canary deployments (B17)
+## What is left for canary deployments (DD-86)
 
-B17 can split the calls to `live` between two versions, and watch each version's errors. It will have to tell Terraform to leave `live` alone while something else moves it. Nothing here does any of that.
+DD-86 can split the calls to `live` between two versions, and watch each version's errors. It will have to tell Terraform to leave `live` alone while something else moves it. Nothing here does any of that.
 
 ## What the live test showed
 

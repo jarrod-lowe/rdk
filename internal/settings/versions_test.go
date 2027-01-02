@@ -36,7 +36,7 @@ func TestHowManyVersionsAreKept(t *testing.T) {
 		t.Errorf("the module is told %+v", table.Of("api"))
 	}
 	all := table.All("api")
-	if s := all[len(all)-1]; s.Name != lambda.VersionsKept || s.In["prod-eu"].Value != 20 || table.Why(defs[2], s, "dev")[0].Value != 5 {
+	if s := all[slices.IndexFunc(all, func(s Setting) bool { return s.Name == lambda.VersionsKept })]; s.Name != lambda.VersionsKept || s.In["prod-eu"].Value != 20 || table.Why(defs[2], s, "dev")[0].Value != 5 {
 		t.Errorf("rdk explain gets %+v", s)
 	}
 }

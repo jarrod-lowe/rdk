@@ -278,6 +278,7 @@ const (
 	CodeAPICallToken          = "api-call-token"
 	CodeAPIOperation          = "api-call-operation"
 	CodeAPIPathReserved       = "api-path-reserved"
+	CodeAPIPathCanary         = "api-path-canary"
 	CodeAPIPath               = "api-call-path"
 	CodeAPIUserPoolUnknown    = "api-user-pool-unknown"
 	CodeAPIScopeNoClient      = "api-scope-no-client"
@@ -314,6 +315,11 @@ const (
 
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
+
+	CodeRolloutShares   = "rollout-shares"
+	CodeRolloutTooLong  = "rollout-too-long"
+	CodeRolloutTooShort = "rollout-too-short"
+	CodeRolloutUntested = "rollout-untested"
 
 	CodeDashboardSecond = "dashboard-second"
 	CodeDashboardEmpty  = "dashboard-empty"
@@ -449,7 +455,7 @@ var all = []string{
 	CodeAccessEmpty,
 	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls, CodeConnectionAppUnknown, CodeConnectionAppsRefused, CodeConnectionIndexRefused,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
-	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved, CodeAPIPathCanary,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionsSeveral, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender, CodeSecretNameClash,
 	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,
@@ -457,6 +463,7 @@ var all = []string{
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppBucketKey, CodeAppAddress, CodeAppSampleMissing,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
+	CodeRolloutShares, CodeRolloutTooLong, CodeRolloutTooShort, CodeRolloutUntested,
 	CodeDashboardSecond, CodeDashboardEmpty,
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
 	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsPermission, CodeStepsPermissionUnused, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsUploadUnsure, CodeStepsFunctionTypes, CodeStepsName,
@@ -474,6 +481,8 @@ var warnings = map[string]bool{
 	CodeOrphanedScheduledTest: true, CodeScheduledTestOutdated: true, CodeScheduledTestsLogin: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
+	CodeRolloutTooShort:            true,
+	CodeRolloutUntested:            true,
 	CodeMovesUnchecked:             true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeDeploymentZoneNone:         true,

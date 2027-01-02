@@ -81,7 +81,16 @@ runs:
       env:
         RDK_PIPELINE: ${{ github.action_path }}/../..
         RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
-      run: '"$RDK_PIPELINE/apply.sh" "$RDK_ENVIRONMENT_NAME"'
+      # exec, so that a cancelled job's signal reaches the script: GitHub sends it to one process only.
+      run: 'exec "$RDK_PIPELINE/apply.sh" "$RDK_ENVIRONMENT_NAME"'
+    # The first login is for an hour, and a rollout can take most of that.
+    - if: steps.env.outputs.functions != '0'
+      continue-on-error: true
+      uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+      with:
+        role-to-assume: ${{ steps.env.outputs.apply_role_arn }}
+        aws-region: ${{ steps.env.outputs.region }}
+        role-session-name: rdk-apply
     # The tests' own jobs have no other way to get them: they cannot read Terraform's state.
     # Before the hook, so that they are there if it fails and only that is put right.
     - if: steps.apply.outputs.deploy_tests != ''

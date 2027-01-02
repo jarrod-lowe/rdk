@@ -1456,7 +1456,9 @@ Resources:
     - Sid: CallApis
       Effect: Allow
       Action: execute-api:Invoke
-      Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      Resource:
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/canary/*
     - Sid: SendLiveUpdates
       Effect: Allow
       Action: appsync:EventPublish
@@ -1483,7 +1485,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "41"
+  Value: "42"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1497,13 +1499,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "f90771fa5c9f2a279ffd59da32475a7b1db544a977ee9527ec8162a0e43d55fc"
+  Value: "64ca9207533239dbfb55d2e51efba3ff223775e18f796d0b861491950a94b63c"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
+  Value: "4e0274a7d6e751486ecc725ff7aa3d200ccb7a685808b0f3bd80be19f840b908"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

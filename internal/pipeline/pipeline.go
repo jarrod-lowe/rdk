@@ -97,11 +97,29 @@ type Environment struct {
 	PublishedPath, ProjectPublishedPath string
 	// VersionsKept is how many versions of each function versions.sh leaves, and 0 without any function.
 	VersionsKept int
+	// Rollout is how new code of the functions gets its share of the calls, for canary.sh. It is nil without any function.
+	Rollout *Rollout
 	// Audit is where its audit reports go, or nil if nowhere (DD-88).
 	Audit *Audit
 	// MissingReviewers and DifferentReviewers are what a pull request does, warn or fail, when GitHub has
 	// nobody, or others, to approve a production environment (DD-87). They are empty for any other.
 	MissingReviewers, DifferentReviewers string
+}
+
+// Rollout is one rollout of a policy/rollout, or of rdk's own (DD-86).
+type Rollout struct {
+	Name     string `json:"name"`
+	Strategy string `json:"strategy"`
+	// Steps and AlarmsAlreadyOn are left out for a strategy that has none.
+	Steps           []RolloutStep `json:"steps,omitempty"`
+	AlarmsAlreadyOn string        `json:"alarms_already_on,omitempty"`
+}
+
+// RolloutStep is one step: the share is in percent, and the wait is after each run of the tests.
+type RolloutStep struct {
+	Share       int `json:"share"`
+	TestRuns    int `json:"test_runs"`
+	WaitSeconds int `json:"wait_seconds"`
 }
 
 // OpenAPICopy is a document with the schemas that it uses, and where each of its lines is from: see openapi.Lint.
@@ -134,6 +152,9 @@ type Spec struct {
 	// DeployTests is the names of the definitions of tests that run after each deployment,
 	// sorted (DD-45).
 	DeployTests []string
+	// CanaryTests is the names of the definitions of tests that run on new versions of functions, during a
+	// rollout, sorted (DD-86).
+	CanaryTests []string
 	// TypeScript is the apps of the typescript definitions, sorted by name (DD-52).
 	TypeScript []codecheck.TypeScriptApp
 	// Fetched is the names of the definitions that want a copy of a file from somewhere else,
@@ -340,6 +361,8 @@ type document struct {
 	Permissions []Permission `json:"permissions,omitempty"`
 	// DeployTests is left out in the same way.
 	DeployTests []string `json:"deploy_tests,omitempty"`
+	// CanaryTests too.
+	CanaryTests []string `json:"canary_tests,omitempty"`
 	// Fetched too.
 	Fetched []string `json:"fetched,omitempty"`
 	// PolicySources too.
@@ -382,6 +405,8 @@ type environmentJSON struct {
 	ProjectPublishedPath string `json:"project_published_path"`
 	// VersionsKept is left out where there is no function.
 	VersionsKept int `json:"versions_kept,omitempty"`
+	// Rollout too.
+	Rollout *Rollout `json:"rollout,omitempty"`
 	// Audit is left out where no report goes anywhere.
 	Audit *Audit `json:"audit,omitempty"`
 	// MissingReviewers and DifferentReviewers are only for production.
@@ -395,7 +420,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, PolicySources: spec.PolicySources, TestLoginPools: spec.TestLoginPools, Functions: spec.Functions, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, CanaryTests: spec.CanaryTests, Fetched: spec.Fetched, PolicySources: spec.PolicySources, TestLoginPools: spec.TestLoginPools, Functions: spec.Functions, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:
@@ -410,7 +435,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
-			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept,
+			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept, Rollout: e.Rollout,
 			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers, Audit: e.Audit,
 		})
 	}

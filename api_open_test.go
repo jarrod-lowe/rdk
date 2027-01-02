@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -72,6 +73,9 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 		}
 		fake.mu.Lock() // the server may still be in its last answer
 		settings := settingsOf(fake.parts["stages"]["$default"])
+		if canary := settingsOf(fake.parts["stages"]["canary"]); !reflect.DeepEqual(canary, settings) {
+			t.Errorf("%s: the stage canary has the limits %v, and the normal one %v", s.name, canary, settings)
+		}
 		if len(settings) != len(s.open)+1 || settings[document] == nil {
 			t.Errorf("%s: the limits are %v", s.name, settings)
 		}
@@ -123,7 +127,7 @@ func routesAndStage(t *testing.T) map[string]string {
 		}
 		files[name] = string(b)
 	}
-	const waits = "  depends_on = [aws_lambda_permission.live]\n"
+	const waits = "  depends_on = [aws_lambda_permission.live, aws_lambda_permission.canary]\n"
 	whole := strings.Replace(files["main.tf"], waits, "", 1)
 	if whole == files["main.tf"] {
 		t.Fatal("no integration waits for the permission to call its function")
@@ -131,7 +135,7 @@ func routesAndStage(t *testing.T) map[string]string {
 	routes, rest, found := strings.Cut(whole, "# This API may call the function")
 	stage := regexp.MustCompile(`(?ms)^resource "aws_apigatewayv2_stage" "this" \{.*?^\}\n`).FindString(rest)
 	withoutLog := regexp.MustCompile(`(?ms)^  access_log_settings \{.*?^  \}\n`).ReplaceAllString(stage, "")
-	alone := strings.Replace(withoutLog, ", aws_lambda_permission.live, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
+	alone := strings.Replace(withoutLog, ", aws_lambda_permission.live, aws_lambda_permission.canary, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
 	if !found || withoutLog == stage || alone == withoutLog {
 		t.Fatalf("the module's routes or its stage are not as they were:\n%s", stage)
 	}
@@ -139,8 +143,16 @@ func routesAndStage(t *testing.T) map[string]string {
 }
 
 // inOrder checks that each change is there, and that no change of its sort comes after the first of
-// the next.
-func apiCallsInOrder(t *testing.T, name string, calls, order []string) {
+// the next. The API has two stages, which Terraform changes at the same time, so it looks at each without the other.
+func apiCallsInOrder(t *testing.T, name string, all, order []string) {
+	t.Helper()
+	for _, other := range []string{" at $default", " at canary"} {
+		calls := slices.DeleteFunc(slices.Clone(all), func(call string) bool { return strings.HasSuffix(call, other) })
+		stageCallsInOrder(t, name+", without what is"+other, calls, order)
+	}
+}
+
+func stageCallsInOrder(t *testing.T, name string, calls, order []string) {
 	t.Helper()
 	is := func(want string) func(string) bool {
 		return func(call string) bool { return strings.HasPrefix(call, want) }

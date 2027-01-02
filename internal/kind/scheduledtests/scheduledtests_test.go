@@ -38,6 +38,16 @@ func TestNames(t *testing.T) {
 
 func TestWhatTheModuleGets(t *testing.T) {
 	want := map[string]any{"tests": "health", "description": "d", "environment": "${var.environment}", "zip_path": "${path.module}/../../.rdk/build/health.zip"}
+	// Only what calls an API of the project is for new versions too: no function of ours is behind a site or another's API.
+	elsewhere := health(toSite, emit.Connected{Target: "shop", Kind: "external-api", Settings: map[string]any{"calls": []any{"getMe"}}})
+	if got, err := New().ModuleCall(elsewhere); err != nil || !reflect.DeepEqual(got, want) || New().TestsNewVersions(elsewhere) {
+		t.Errorf("with no API of the project: %v, %v", got, err)
+	}
+	if !New().TestsNewVersions(health(toAPI)) {
+		t.Error("nothing tests new versions")
+	}
+	want["canary_apis"] = map[string]any{"RDK_API_CORE_URL": map[string]any{"execution_arn": "${module.core.execution_arn}", "url": "${module.core.canary_url}"}}
+	want["repository"] = "${var.deployment.repository}"
 	if got, err := New().ModuleCall(health(toAPI)); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
@@ -134,9 +144,13 @@ func TestTheNames(t *testing.T) {
 	if !slices.Equal(inputs, want) {
 		t.Errorf("%v, want %v", inputs, want)
 	}
-	// Two roles in one account need two names.
-	if qualified[inputRole] == qualified[inputScheduleRole] {
-		t.Error("both roles have the same name")
+	// Each role in one account needs its own name.
+	roles := map[string]bool{}
+	for _, in := range []string{inputRole, inputScheduleRole, inputCanaryRole, inputCanaryStarter} {
+		roles[qualified[in]] = true
+	}
+	if len(roles) != 4 || qualified[inputCanary] == "" || qualified[inputCanaryLogs] == "" {
+		t.Errorf("two have the same name: %v", qualified)
 	}
 }
 

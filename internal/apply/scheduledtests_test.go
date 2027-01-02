@@ -174,3 +174,32 @@ func TestAWarningWhereScheduledTestsCannotLogIn(t *testing.T) {
 		})
 	}
 }
+
+// Without tests that call an API of the project, only alarms judge new code. It is said once, and not where nothing could be done.
+func TestNoTestsOfNewVersions(t *testing.T) {
+	const atOnce = "kind: policy/rollout\nname: r\ndescription: d\ndefaults: { rollout: { default: immediate } }\n"
+	warned := func(files map[string]string) []diag.Diagnostic {
+		t.Helper()
+		files["rdk/dev.yaml"] = envIn("dev", "dev", "main")
+		res, err := Run(repoOf(t, files), "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(res.Warnings, func(d diag.Diagnostic) bool { return d.Code != diag.CodeRolloutUntested })
+	}
+	ds := warned(apiFiles(nil))
+	if len(ds) != 1 || ds[0].File != "core.yaml" || !strings.Contains(ds[0].Summary, "only alarms judge") || !strings.Contains(ds[0].Summary, " in dev") || !strings.Contains(ds[0].Hint, "connections: { core: ") {
+		t.Errorf("%+v", ds)
+	}
+	for name, files := range map[string]map[string]string{
+		"tests":       apiFiles(map[string]string{"rdk/health.yaml": scheduled(smoke("listThreads"))}),
+		"all at once": apiFiles(map[string]string{"rdk/r.yaml": atOnce}),
+	} {
+		if ds := warned(files); len(ds) > 0 {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+	if ds := warned(apiFiles(map[string]string{"rdk/smoke.yaml": smoke("listThreads")})); len(ds) != 1 {
+		t.Errorf("tests after a deployment are not for new versions: %+v", ds)
+	}
+}

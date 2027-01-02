@@ -235,9 +235,9 @@ whoever can view the function in AWS sees them. For those there is [`kind: secre
 
 ### Its versions
 
-Each deployment that changes a function's code or settings makes a new numbered version of it in AWS, and then moves the
-name `live` to that version. Everything that rdk connects to the function calls `live`. So callers stay on the old version until the new one is
-complete. There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
+Each deployment that changes a function's code or settings makes a new numbered version of it in AWS. Everything that rdk connects to the
+function calls the name `live`, which the pipeline then moves to that version, [step by step](#try-new-code-on-a-few-calls-first) or at once.
+There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
 [A policy](#sizes-and-defaults) can change the number.
 
 **To go back, revert the commit,** and deploy that. In an emergency, an administrator can point `live` at an older version at once:
@@ -249,13 +249,13 @@ aws lambda list-versions-by-function --function-name notes-prod-save-note \
 aws lambda update-alias --function-name notes-prod-save-note --name live --function-version 41
 ```
 
-- **The next deployment moves `live` to the newest version again, even if it changes something else.** So the commit that undoes the
+- **The next deployment moves `live` towards the newest version again, even if it changes something else.** So the commit that undoes the
   fault has to be the next one that is deployed.
 - **Only the function's code and its own settings go back,** such as its memory and variables. Its role, and the tables, buckets and secrets that it
   uses, are the same for all versions. Old code can fail if what it needs is gone.
 - **A version that `live` points at is never deleted,** however old it is.
-- **After an apply by hand,** `rdk-managed/pipeline/versions.sh <environment>` deletes the old versions, as the pipeline does. Before the plan, the same with
-  `--publish` repairs what a deployment that stopped halfway left. The README in `rdk-managed` has both, in their place.
+- **After an apply by hand,** `rdk-managed/pipeline/canary.sh <environment>` gives callers the new versions. Without it they stay on the old code. Then
+  `versions.sh <environment>` deletes old versions. The README in `rdk-managed` has both, and what goes before the plan, in their place.
 
 **If a module of your own calls a function,** `function_arn` is the address of `live`, and is what to use. `function_name` is the bare name, and
 a call to that runs whatever was deployed last, also in the middle of a deployment. If the module makes an `aws_lambda_permission` itself, in place of
@@ -268,6 +268,76 @@ qualifier     = "live"
 
 In a project from before functions had versions, keep the permission that is there, with only `function_name` changed as above, and add a second one
 with `qualifier`. What calls the function can go on using the old address for some seconds.
+
+### Try new code on a few calls first
+
+New code of a function gets no calls at first, then a small share, and then all of them. On the way the pipeline runs
+[your scheduled tests](#test-all-the-time) on the new code, and looks at the alarms of the project in that environment. If the tests fail twice, or an alarm goes off,
+every call goes back to the old code, with nobody having to act.
+
+There is nothing to set up. In `stage` and `prod` the steps are 0%, 10% and 50% of the calls, and take about 11 minutes beside the tests. In `dev` there is one
+step with no calls and no wait. To have it otherwise, write a policy, such as `rdk/rollout.yaml`:
+
+```yaml
+kind: policy/rollout
+name: rollout
+description: How new code gets its share of the calls
+rollouts:
+  slow:
+    strategy: canary
+    steps:
+      - { share: 0%, test_runs: 1, wait_after_each: 20 seconds }
+      - { share: 5%, test_runs: 10, wait_after_each: 1 minute }
+      - { share: 50%, test_runs: 5, wait_after_each: 2 minutes }
+    alarms_already_on: stop
+defaults:
+  rollout: { prod: slow, stage: careful, dev: immediate }
+```
+
+| Setting | What it means |
+| --- | --- |
+| `strategy` | `canary` goes step by step. `all_at_once` gives the new code every call as soon as it is deployed, and takes none of the other settings |
+| `share` | How much of the calls the new version gets in this step, from `0%` to `100%`. It can't go down from one step to the next |
+| `test_runs` | How often the step runs the tests on the new version and then waits |
+| `wait_after_each` | How long each wait is, in seconds or minutes. The pipeline looks at the alarms after it, and every minute of a longer one |
+| `alarms_already_on` | `ignore` passes over an alarm that was on before, with a warning, until it has been off. `stop` leaves the old code in place and fails the deployment. Without it, `ignore` holds |
+
+rdk has three rollouts that you can name without writing them: `careful`, for `stage` and `prod`, `quick`, for `dev`, and `immediate`, which is all at once. One of yours with
+such a name takes its place. `rdk explain save-note` shows which one each environment has, its steps, and the file that it comes from.
+
+- **All waits together can be 30 minutes at most.** `rdk apply` refuses more. It warns if the steps with real calls have less than 5 minutes, as an alarm comes
+  1.5 to 4.5 minutes after a failure. In a live test every call was back on the old code 58 seconds after the first error, at 10%.
+- **After going back the deployment fails,** and later environments don't get it. `main` is then not what runs. Merge a fix or a revert: the next deployment tries again.
+- **Only the function's code and settings go back.** New tables, routes and permissions stay, and so does what the new code wrote. Web apps are not published, as they may need the new code.
+- **Old and new code run side by side** for these minutes, with the same tables, role and queues. Take away what the old code needs in a later deployment. AWS picks by chance for each call, so
+  one person can get both. It does the same for events from a queue and for calls that nobody waits for: in a live test at 50%, 99 of 200 calls of an API, 63 of 120 messages and 42 of 70 such calls went to the new code.
+- **Few calls show little.** With ten calls an hour, 10% for 5 minutes is probably none. The tests are what sees a fault then.
+- **Everything else in a deployment still reaches everyone at once.** The plan on a pull request says which functions have new code. A function's first version gets every call, as there is no other.
+
+**The tests on the new version are those of each `scheduled-tests` that calls an API of the project.** They need no change. rdk makes a second function of them, which calls the API's second address, and which only the pipeline starts.
+
+- **All tests of that definition run,** so one that opens a site, or calls another project's API, can also stop a rollout.
+- **A test that fails is run again at once.** If it fails then too, the calls go back. The run's summary has each result, and the message names the log group.
+- **The alarm of the tests does not count these runs,** and the dashboard shows them apart.
+- **Without such tests only the alarms decide,** and `rdk apply` and the pipeline warn of it. Tests can reach only what an API leads to: functions behind queues and schedules are for the alarms.
+- **Tests with a login cost about US$0.002 for each run,** so about 3 cents for a `careful` rollout.
+
+**If a fix has to get out although it still fails some tests,** bypass the rollout for one deployment:
+
+1. Merge the fix, as any other change. Let its deployment fail, or cancel it.
+2. On GitHub choose **Actions**, **rdk**, **Run workflow**, and the branch `main`.
+3. Tick **Bypass the rollout**, write why, and start it. rdk refuses a bypass without a reason.
+
+- **New code gets every call at once in every environment,** whatever the policy and the alarms say. It doesn't go back by itself.
+- **The tests after a deployment run,** and the run's summary lists those that failed, but they don't keep production from being deployed.
+- **All else still holds:** the code checks, the check of what a plan deletes, and the approval of production.
+- **The run's summary says who started it, and why.** So does [the audit report](#let-a-system-of-yours-refuse-a-deployment), and the system that gets it can still refuse. In a public repository anyone can read the reason.
+- **It is for that one run.** The next merge has the normal rollout. If something is merged while the bypass waits for another run, GitHub drops it: start it again.
+- **Without the tick** it is a normal deployment of `main` again.
+
+**Each API has a second address for the new version,** which ends in `/canary`, such as `https://<id>.execute-api.<region>.amazonaws.com/canary/notes`. It has the same calls, logins and limits, and
+only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm. So no path of an API can begin with `/canary`, and `rdk apply` refuses one. If a path
+begins with a variable, as `/{id}` does, nobody can reach it on that address with the value `canary`.
 
 ## Sizes and defaults
 
@@ -378,7 +448,7 @@ connections:
 | `http-api` | Yes, [the log of its requests](#floods-and-the-log) | No: it has one line for each call | No: AWS has none for this sort of API |
 | `stepfunction` of the type `express` | Yes | No: it has errors only | No |
 | `stepfunction` of the type `standard` | No: AWS keeps the history of each job, for 90 days | No | No |
-| `scheduled-tests` | Yes, what the tests print | No: it is text with no levels, and all of it is kept | No |
+| `scheduled-tests` | Yes, what the tests print, also [on new code](#try-new-code-on-a-few-calls-first) | No: it is text with no levels, and all of it is kept | No |
 | `dynamodb-table` that sends events | Yes, that of rdk's function which sends them | No: it is always `info` | No |
 
 Anywhere else, `$logs` and `$traces` are errors. A default is for all kinds, so its level is no error where there are none.
@@ -3383,7 +3453,8 @@ connections:
 It can also [open a website](#open-a-site-all-the-time). They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
 What differs:
 
-- **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log, for 30 days unless [a policy](#logs-and-traces) says otherwise.
+- **A function in AWS runs them, and not the pipeline.** Their output is in the function's log, for 30 days unless [a policy](#logs-and-traces) says otherwise.
+- **Those that call an API of the project also test new code,** [in each step of its rollout](#try-new-code-on-a-few-calls-first). If they fail twice there, the deployment fails and callers keep the old code. That is another function, whose runs the alarm does not count. Its log is kept for as long.
 - **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
 - **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come long after they stopped: with runs every 5 minutes it took about 40 minutes.
 - **In a new environment the alarm waits** until there were as many runs as it takes to go off. So the first run may fail, as when a permission or a route is too new, and sends nothing.
@@ -4182,7 +4253,7 @@ of each has names and numbers only.
 
 | What | Goes off when |
 | --- | --- |
-| A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
+| A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes. Only calls to `live` count |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, one has waited 15 minutes and is not handled, or the queue [is stopped](#stop-and-start-a-queue) |
 | A schedule | AWS cannot start something once in 5 minutes |
@@ -4621,7 +4692,7 @@ Accepted findings
 - **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
   in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications and of [`policy/schemas`](#find-what-has-no-schema), packages that are
   used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
-  check, and production without reviewers.
+  check, production without reviewers, and a rollout that gives new code every call at once or that a run bypasses.
 - **A bypass is not always wrong.** The list has the reason, where there is one.
 - **A number is never in the list,** such as how long logs are kept, as rdk can't say which is less safe. Nor is the lowest level of a log, or that
   no traces are recorded. The full report marks each one that differs, and lists the log and the traces of each definition among its connections.
@@ -4729,13 +4800,14 @@ A `200` and a `403` have the same body, of at most 1 MiB:
 
 - **`audit_format` and `report.id` have to be there, or it is no decision.** Best copy the whole `report` of the request. So a web page or the `403` of a firewall is never taken for one.
 - **The status decides, and never a level.** An `error` with a `200` goes on, and a `403` without messages stops.
+- **A bypass of the rollout is in `bypasses`** as `rollout-bypassed`, with `started_by`, `run` and `reason`, and no `file`.
 - **The rest is optional.** `reference` is your own name for the result, which people can quote. With a `file` of the repository, GitHub shows the message there.
 - **rdk shows plain text only:** one line of up to 1,000 characters for each message, and 50 messages, the errors first. It says how many it left out.
 
 Of other answers, rdk tries again after a `408`, `425`, `429` or `5xx`, and if there is no answer. All others count as unanswered at once, and it never follows a redirect.
 
 **Only a report of a deployment is a record.** A pull request can change its own pipeline, and with it what it sends, so its report is only a question. The token can't be changed: one
-for a deployment has `event_name` `push` and `ref` `refs/heads/main`. Refuse a report that says `before_deployment` or `after_deployment` with another token.
+for a deployment has `ref` `refs/heads/main`, and the `event_name` `push`, or `workflow_dispatch` if somebody [started it by hand](#try-new-code-on-a-few-calls-first). Refuse a report that says `before_deployment` or `after_deployment` with another token.
 
 **Keep the reports safe,** and let few people read them: they list weak points, account numbers and who approved. The report says where the code is (`source`), and
 the receiver needs a login of its own to read a private repository.

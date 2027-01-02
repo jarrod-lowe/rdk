@@ -1,0 +1,13 @@
+kind: policy/rollout
+name: rollout
+description: How new code gets its share of the calls
+rollouts:
+  slow:
+    strategy: canary
+    steps:
+      - { share: 0%, test_runs: 1, wait_after_each: 20 seconds }
+      - { share: 5%, test_runs: 10, wait_after_each: 1 minute }
+      - { share: 50%, test_runs: 5, wait_after_each: 2 minutes }
+    alarms_already_on: stop
+defaults:
+  rollout: { prod: slow, dev: immediate }

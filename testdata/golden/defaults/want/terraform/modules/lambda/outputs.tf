@@ -2,7 +2,7 @@
 # gets its first version. What uses it waits for the alias.
 output "function_arn" {
   value       = "${aws_lambda_function.this.arn}:${aws_lambda_alias.live.name}"
-  description = "ARN with which to call the function: that of its newest version, by the name live."
+  description = "ARN with which to call the function, by the name live."
 }
 
 output "function_name" {

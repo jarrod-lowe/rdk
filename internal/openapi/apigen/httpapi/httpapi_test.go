@@ -766,3 +766,24 @@ func FuzzHandle(f *testing.F) {
 		}
 	})
 }
+
+// AWS puts the stage canary in front of the path, and the function does not see that. Any other path stays as it is.
+func TestTheFunctionSeesTheSamePathAtBothStages(t *testing.T) {
+	var got *Input
+	route := Route{Name: "a", Auth: IAM, Raw: func(_ context.Context, in *Input) (events.APIGatewayV2HTTPResponse, error) {
+		got = in
+		return events.APIGatewayV2HTTPResponse{StatusCode: 200}, nil
+	}}
+	for _, tt := range []struct{ stage, path, want string }{
+		{"canary", "/canary/a/b%20c", "/a/b%20c"}, {"canary", "/canary", "/"}, {"canary", "/canary/", "/"}, {"canary", "/canary/canary/a", "/canary/a"},
+		{"canary", "/canaryx/a", "/canaryx/a"}, {"canary", "/a", "/a"}, {"canary", "", ""},
+		{"$default", "/canary/a", "/canary/a"}, {"$default", "/a", "/a"}, {"", "/canary/a", "/canary/a"},
+	} {
+		got = nil
+		request := signed("GET /a")
+		request.RequestContext.Stage, request.RawPath, request.RequestContext.HTTP.Path = tt.stage, tt.path, tt.path
+		if reply, log := handle(t, project{}, plain, route, request); reply.StatusCode != 200 || got == nil || got.Event.RawPath != tt.want || got.Event.RequestContext.HTTP.Path != tt.want {
+			t.Errorf("%+v: %+v %+v\n%s", tt, reply, got, log)
+		}
+	}
+}

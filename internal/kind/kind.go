@@ -912,6 +912,16 @@ type DeployTester interface {
 	TestsDeployments()
 }
 
+// CanaryTester is an optional capability of a Resource: the pipeline starts what some of its definitions make, during a
+// rollout, to test new versions of functions (DD-86). The names of the function and of the role that starts it are
+// in the environment's variables file, where package pipeline's canary.sh finds them. The deployment variable has the
+// repository for it, as for a DeployTester.
+type CanaryTester interface {
+	Resource
+	// TestsNewVersions reports whether a definition does. attrs have been through WithConnections.
+	TestsNewVersions(attrs map[string]any) bool
+}
+
 // BrowserTester is an optional capability of a CodeGen kind whose code is tests in TypeScript, which
 // the pipeline runs in a browser against each environment after it has deployed it (DD-63). The
 // repository needs no go.mod for it. The module's output OutputTests has what the run needs, in the

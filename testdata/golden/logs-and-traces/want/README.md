@@ -293,6 +293,10 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - schedule group: `demo-dev-watch`
   - schedule: `demo-dev-watch`
   - scheduler role: `demo-dev-watch-scheduler`
+  - function for new versions: `demo-dev-watch-canary`
+  - role of the tests of new versions: `demo-dev-watch-canary`
+  - log group for new versions: `/demo/dev/watch/canary`
+  - starter role: `demo-dev-watch-starter`
   - alarm for failed runs: `demo-dev-watch-failures`
 - prod
   - function: `demo-prod-watch`
@@ -301,6 +305,10 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - schedule group: `demo-prod-watch`
   - schedule: `demo-prod-watch`
   - scheduler role: `demo-prod-watch-scheduler`
+  - function for new versions: `demo-prod-watch-canary`
+  - role of the tests of new versions: `demo-prod-watch-canary`
+  - log group for new versions: `/demo/prod/watch/canary`
+  - starter role: `demo-prod-watch-starter`
   - alarm for failed runs: `demo-prod-watch-failures`
 
 ## Settings from policies
@@ -408,7 +416,8 @@ rdk makes these by itself, in every environment:
 - A function has one for runs that crash, run out of time or return an error to AWS
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
-- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes). Calls to its second
+  address, for new code, do not count.
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
@@ -599,6 +608,34 @@ included, can approve.
 The run says what went wrong, and in which definition. What was already made stays, and
 production is not started if an earlier environment failed. Correct it in a new pull
 request, and merge that: the deployment carries on from there.
+
+## New code of functions
+
+Terraform gives each function that changed a new version, and points the name `canary` at it. Callers use the name
+`live`, which stays at the old version. After Terraform the pipeline moves their calls to the new one (`canary.sh`), as the
+environment's rollout says:
+
+| Environment | Rollout | Share of the calls in each step | Waits |
+| --- | --- | --- | --- |
+| `dev` | `quick` | 0%, and then all | 0 seconds |
+| `prod` | `careful` | 0%, 10%, 50%, and then all | 10 minutes and 40 seconds |
+
+Where it goes step by step, the pipeline looks at this environment's alarms after each wait. Before each wait it runs the scheduled tests
+that call an API of this project, on the new versions. If they fail twice, if an alarm goes off, if the steps take more than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
+is then not what runs. The next deployment tries again.
+
+- **Only the functions' code and settings move like this.** Everything else in a deployment reaches everyone at once. The plan on a
+  pull request says which functions have new code.
+- **A function's first version gets every call,** as there is no other.
+- **If the job dies,** the calls stay split. The next deployment puts them back on the old version before it does anything else.
+- **Each HTTP API has a second address,** which ends in `/canary`. It has the same calls, checks and limits, and always leads to the newest version.
+
+**If a fix has to get out although it still fails some tests,** start the pipeline by hand: on GitHub under **Actions**, **rdk**, **Run workflow**,
+on `main`, with the bypass ticked and a reason. In that run new code gets every call at once in every environment, whatever the alarms say, and tests that
+fail after a deployment don't keep production from being deployed. The code checks, the check of what a plan deletes, and the approval of
+production still hold. Without the tick it is a normal deployment of `main` again.
+
+A `policy/rollout` in `rdk/` changes this. `rdk explain <function>` says where each rollout comes from.
 
 ## Code checks
 
@@ -882,11 +919,12 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
-../pipeline/versions.sh "$env" --publish && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+../pipeline/canary.sh "$env" --prepare && ../pipeline/versions.sh "$env" --publish && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ```
 
-`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped
-halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.
+`canary.sh` and `versions.sh` repair what an earlier deployment left, if it stopped halfway: calls that are
+split between two versions of a function, and a version that was not made. They are before the plan, as
+Terraform has to see that. Otherwise they change nothing.
 
 When it is done, go back to where you were:
 
@@ -894,7 +932,14 @@ When it is done, go back to where you were:
 cd -
 ```
 
-Then delete the old versions of your functions, as the pipeline does, or leave that to its next
+Then give callers the new versions of your functions (see New code of functions). **Without this they stay on
+the old code.** It takes as long as the waits of the rollout, so leave it running:
+
+```sh
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/canary.sh" "$env"
+```
+
+If that went well, delete the old versions of your functions, as the pipeline does, or leave that to its next
 deployment:
 
 ```sh
@@ -963,8 +1008,7 @@ keep their key too, until they expire.
 ## Tests that run all the time
 
 AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
-tests of one definition once. The pipeline builds and checks them like your other code, but it does not run
-them, and no deployment waits for them.
+tests of one definition once. The pipeline builds and checks them like your other code.
 
 The default policy runs them every 5 minutes in production and every 1 hour elsewhere, and tests that connect to a
 test login every 1 hour everywhere. "Settings from policies" has what is different here, if anything is.
@@ -975,6 +1019,9 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
   as long as so many take. It is over as soon as one passes.
 - **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
   well. That is a message too. A new alarm has that state until the first run.
+- **Those that call an API of this project test new code too.** During a rollout the pipeline starts them in a
+  second function, which calls the new versions. If they fail twice there, the new code gets no calls. That
+  function has a log of its own, and the alarm does not count it.
 - **The function's log has what the tests print,** for as long as `$logs.keep_days` says. rdk's own code
   prints no token and no secret there, so print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
@@ -991,6 +1038,7 @@ schedule in the EventBridge Scheduler console. The next deployment switches it o
 - Description: Checks all the time that the pages about the app are there
 - Files: `scheduled-tests/watch/`
 - Longest run: 2 minutes
+- Test new code: no, as they call no API of this project
 
 ## Step functions
 
