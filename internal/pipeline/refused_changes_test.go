@@ -113,7 +113,7 @@ func TestRefusedChangesOfABusPolicy(t *testing.T) {
 				t.Errorf("AWS got %s\nand not %s", s.patches(), want)
 			}
 			mustContain(t, "calls", s.log(), "cloudcontrol update-resource --type-name "+busPolicyType+" --identifier "+sharedBusARN, "--region ap-southeast-2", "--request-token token-1")
-			mustContain(t, "message", out, "AWS did not have all of "+busPolicyAt, "an earlier deployment", "in place")
+			mustContain(t, "message", out, "AWS did not have all of "+busPolicyAt, "somebody changed it since", "in place")
 		})
 	}
 }
@@ -183,4 +183,51 @@ func TestRefusedChangesNeedAPlan(t *testing.T) {
 			mustNotContain(t, "message", out, "hunter2", "jq:")
 		})
 	}
+}
+
+// If AWS never takes what was asked for, such as a policy that it finds wrong, the definition has to be changed. So with a new
+// change of the same resource the deployment goes on. What Terraform then sends is only the difference from something that AWS
+// does not have, so what AWS has afterwards is compared too.
+func TestANewChangeAfterOneThatIsAlwaysRefused(t *testing.T) {
+	t.Parallel()
+	const old = `{"EventBusArn": "b", "PolicyDocument": {}}`
+	state := func(is string) string {
+		return `{"format_version": "1.0", "values": {"root_module": {"child_modules": [{"resources": [{"address": "` + busPolicyAt + `", "type": "` + cloudControlType + `", "values": ` +
+			mustJSON(t, map[string]string{"id": sharedBusARN, "type_name": busPolicyType, "desired_state": askedPolicy, "properties": is}) + `}]}]}}}`
+	}
+	for name, c := range map[string]struct {
+		after   string // what AWS has after Terraform
+		went    string
+		patches int
+		works   bool
+	}{
+		"right afterwards":               {askedPolicy, "FAILED\tno such thing\n", 1, true},
+		"not right afterwards":           {old, "FAILED\tno such thing\nSUCCESS\tNone\n", 2, true},
+		"not right, and it is still not": {old, "FAILED\tno such thing\nFAILED\tnot this either\n", 2, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := changesRepo(t, c.went)
+			s.set("FAKE_PLAN_JSON="+s.write("p.json", planOf(cloudControlChange(t, busPolicyType, busPolicyAt, sharedBusARN, "update", askedPolicy, old))),
+				"FAKE_STATE_JSON="+s.write("state.json", state(c.after)))
+			code, out := s.run("apply.sh", "dev")
+			if (code == 0) != c.works || strings.Count(s.patches(), "\n")+1 != c.patches {
+				t.Errorf("exit %d, and AWS got %s\n%s", code, s.patches(), out)
+			}
+			mustContain(t, "message", out, "::warning::", "no such thing")
+			mustContain(t, "calls", s.log(), "terraform apply")
+			if !c.works {
+				mustContain(t, "message", out, "::error::", "not this either")
+			}
+		})
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

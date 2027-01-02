@@ -342,7 +342,8 @@ of the permission set in them, so those ending in `AdministratorAccess` are let 
 
 **A refused change.** AWS can refuse a change of the policy, such as while another deployment is changing the bus. Terraform then has the new policy in its state all the same, and its next plan changes nothing. So before each apply, the pipeline's `refused-changes.sh`
 compares the policy that was asked for with the one that AWS has, both of which are in the plan. If they differ, it sends AWS the whole policy again, in place, and the deployment stops if AWS refuses. If the next deployment changes the policy once more, the refused
-change comes first, for some seconds, as Terraform sends only the difference from it.
+change comes first, for some seconds, as Terraform sends only the difference from it. If AWS refuses it again, the deployment goes on, as the new change may be what corrects it, and
+the script compares the two once more after Terraform.
 
 ### The events file
 

@@ -70,7 +70,9 @@ stopped=0
 "$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1
-"$here/refused-changes.sh" "$name" "$plan_json"
+refused=0
+"$here/refused-changes.sh" "$name" "$plan_json" || refused=$?
+[ "$refused" -eq 0 ] || [ "$refused" -eq 3 ] || exit 1
 settings_changes "$plan_json"
 # AWS makes and deletes one subscriber of an event bus at a time, and refuses the others. Where it only makes some, Terraform
 # does them in an order. Not where it deletes some beside another change, so then it does one thing at a time. That is also so
@@ -92,6 +94,10 @@ run_terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-time
 replaced=0
 "$here/replace-secrets.sh" "$name" || replaced=$?
 [ "$applied" -eq 0 ] || exit "$applied"
+# 3: AWS did not have what Terraform took for the old one, so nothing says that it has the new one now.
+if [ "$refused" -eq 3 ]; then
+  terraform -chdir="$tf" show -json | "$here/refused-changes.sh" "$name" /dev/stdin
+fi
 # The deployment is done, whatever comes of this.
 "$here/versions.sh" "$name" || true
 # Not if Terraform failed: the new app may need what is not there yet.

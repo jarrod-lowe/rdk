@@ -4736,7 +4736,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **The policy is made through the Cloud Control API** (`AWS::EventsV2::ResourcePolicy`), as the pinned provider has no resource for it.
 - **The pipeline looks whether AWS has the policy that was asked for** (`refused-changes.sh`), as Terraform doesn't. The provider's `aws_cloudcontrolapi_resource` keeps what it asked for in the state even if AWS refused it, and never compares that with what AWS
   has (v6.75.0, `internal/service/cloudcontrol/resource.go`). So after a failed change, such as while another deployment was changing the bus, the next plan had nothing to change, and a role that was taken out could go on subscribing. The plan has both, and the script
-  compares them before each apply. If they differ, it asks AWS for the whole policy again, in place, and stops the deployment if AWS refuses.
+  compares them before each apply. If they differ, it asks AWS for the whole policy again, in place, and stops the deployment if AWS refuses. With a new change of the same policy in the plan
+  it only warns, as that may be what corrects it, and compares again after Terraform.
 - **Other parts of the two modules are only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
 - **rdk publishes the bus's ARN itself,** under the bus's own name, once the policy is there. An address of that name in a `published-addresses` is refused.
 - **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and a new field in it needs no new one.
@@ -4766,4 +4767,4 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **Taking out an event or a role cuts nobody off.** AWS looks only when a subscriber is made or its filter changes.
 - **The apply role could let another account in,** as IAM can't look into the policy that it puts. It may do that only for its own project's buses.
 - **For a moment a bus can have its tag before its policy,** when it begins to be shared. Its address isn't published until both are there.
-- **A change of the policy that AWS refuses is put right by the next deployment, and not by the one that failed.** Until then the old policy is in force. The same goes for a change that someone makes by hand.
+- **A change of the policy that AWS refuses is put right by the next deployment, and not by the one that failed.** Until then the old policy is in force. The same goes for a change that someone makes by hand. If the next deployment changes the policy again, the refused one comes first, for some seconds, also if that is what the next one takes back.
