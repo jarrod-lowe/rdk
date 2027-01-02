@@ -4658,7 +4658,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 **Residual risk / still open.**
 
 - **The live test ran on 2 January 2027,** with the real roles. The upgrade changed only the functions, in place. The apply role changed the days, the tags, the levels and the tracing of everything there and back, and deleted it all. With
-  `record: false` nothing reached X-Ray: not a call whose caller's trace was recorded, not a trace that code sent itself, and not one of a tracer of its own. The change to the level came from that test, and has still to be seen in AWS.
+  `record: false` nothing reached X-Ray: not a call whose caller's trace was recorded, not a trace that code sent itself, and not one of a tracer of its own. The change to the level came from that test. One function was then deployed again with it: at `warn` and `error` the text of a crash stays.
 - **rdk does not look at what the code logs.** A lower classification is as good as the check of whoever wrote the reason.
 - **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
