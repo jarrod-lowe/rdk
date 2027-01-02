@@ -193,6 +193,42 @@ func TestThePolicyOfEachTypeOfEnvironment(t *testing.T) {
 	}
 }
 
+// AWS refuses a policy where a Deny tests the names of the filter's events, and no other Deny refuses a filter without names to
+// exactly the same callers (seen in AWS).
+func TestEachDenyOfNamesHasOneForNoNames(t *testing.T) {
+	policy, _ := Policy("core", "test", "stage", theDesigns())
+	who := func(c map[string]map[string]any) string {
+		out := map[string]map[string]any{}
+		for operator, keys := range c {
+			if _, names := keys[eventKey]; !names {
+				out[operator] = keys
+			}
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	noNames := map[string]int{}
+	statements := policy["Statement"].([]map[string]any)
+	sids := map[any]bool{}
+	for _, s := range statements {
+		sids[s["Sid"]] = true
+		if c := s["Condition"].(map[string]map[string]any); c["Null"] != nil {
+			noNames[who(c)]++
+		}
+	}
+	if len(sids) != len(statements) {
+		t.Error("two statements have the same Sid")
+	}
+	for _, s := range statements {
+		if n := noNames[who(s["Condition"].(map[string]map[string]any))]; n != 1 {
+			t.Errorf("%s has %d statements that refuse a filter without names to the same callers", s["Sid"], n)
+		}
+	}
+}
+
 // Each role can fail to fit in several ways, so this grows. All of them have to be there, and no more.
 func TestEveryCombinationOfThreeRoles(t *testing.T) {
 	tags := func(a, b string) events.RoleGrant {

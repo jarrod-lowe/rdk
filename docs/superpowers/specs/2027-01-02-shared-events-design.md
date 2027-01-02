@@ -332,6 +332,7 @@ bus's own project, and the administrators.
 - **A group is the events that the same roles may have.** So two roles can have different events, and a filter that mixes them is refused.
 - **Several statements for a group are the ways to fail.** IAM joins conditions with "and", so one statement can't say "fits neither this nor that" when a description has several parts. A role fails a description by any one of its tags, or by its ARN.
   For two descriptions, each way to fail the first goes with each way to fail the second. What another statement covers is left out.
+- **Each of them has its own `NamesNoEvent<k>`,** with exactly the same conditions about the role. The first `NamesNoEvent` refuses the same already, but AWS doesn't take the policy without them (seen in the live test). Statements with the same conditions share one.
 - **A negated operator holds where the key is missing,** so a role with no tags is refused.
 - **Path and name together give two patterns of the role's ARN:** the name right at the path, and at any path under it. A name without a path gives two as well: right after `role/`, and after any path.
 - **AWS takes 20 KB.** `rdk apply` counts, and says so before.

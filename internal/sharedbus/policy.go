@@ -187,6 +187,9 @@ func groups(permissions []events.Permission, environment, typ string) []group {
 // events:Metadata/event has each name that the filter asks for, and is not there if it asks for none. A condition with a
 // negated operator holds where the key is not there, such as for a role without the tag, and a list with one holds if none
 // of its values does.
+//
+// AWS takes a statement about the names only with another one that refuses a filter without names under exactly the same other
+// conditions. So there is one for each set of those, though the first of them refuses it to all the others' callers too.
 func Policy(project, environment, typ string, permissions []events.Permission) (map[string]any, bool) {
 	everyoneElse := clause{strings.ToLower(principalTag + projectTag): {project}, strings.ToLower(principalARN): {administrators}}
 	spelling := map[string]string{strings.ToLower(principalARN): principalARN} // IAM takes any, and people read it
@@ -221,12 +224,17 @@ func Policy(project, environment, typ string, permissions []events.Permission) (
 		statement("NamesNoEvent", "Null", "true", everyoneElse),
 		statement("NotShared", "ForAnyValue:StringNotEquals", one(shared), everyoneElse),
 	}
+	nameless := map[string]bool{everyoneElse.String(): true}
 	for i, g := range groups(permissions, environment, typ) {
 		ways, ok := failing(g.roles, everyoneElse)
 		if !ok {
 			return nil, false
 		}
 		for j, w := range ways {
+			if !nameless[w.String()] {
+				nameless[w.String()] = true
+				statements = append(statements, statement(fmt.Sprintf("NamesNoEvent%d", len(nameless)), "Null", "true", w))
+			}
 			statements = append(statements, statement(fmt.Sprintf("NotGranted%dx%d", i+1, j+1), "ForAnyValue:StringEquals", one(g.events), w))
 		}
 	}
