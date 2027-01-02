@@ -333,7 +333,7 @@ bus's own project, and the administrators.
 - **Several statements for a group are the ways to fail.** IAM joins conditions with "and", so one statement can't say "fits neither this nor that" when a description has several parts. A role fails a description by any one of its tags, or by its ARN.
   For two descriptions, each way to fail the first goes with each way to fail the second. What another statement covers is left out.
 - **A negated operator holds where the key is missing,** so a role with no tags is refused.
-- **Path and name are one pattern of the role's ARN.** A name without a path gives two: right after `role/`, and after any path.
+- **Path and name together give two patterns of the role's ARN:** the name right at the path, and at any path under it. A name without a path gives two as well: right after `role/`, and after any path.
 - **AWS takes 20 KB.** `rdk apply` counts, and says so before.
 - **The policy is in each environment's variables file,** with `{partition}`, `{account}` and `{bus}` where only the deployment knows. The module fills those in.
 

@@ -88,10 +88,10 @@ func arnsOf(r events.Role) []string {
 		for _, n := range r.Names {
 			out = append(out, roleARN+"/"+n, roleARN+"/*/"+n)
 		}
-	default:
+	default: // right at the path, or at one under it
 		for _, p := range r.Paths {
 			for _, n := range r.Names {
-				out = append(out, roleARN+p+n)
+				out = append(out, roleARN+p+n, roleARN+p+"*/"+n)
 			}
 		}
 	}

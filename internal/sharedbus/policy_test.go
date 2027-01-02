@@ -151,6 +151,8 @@ func TestThePolicyRefusesWhatIsNotGranted(t *testing.T) {
 		"one that fits by its path and name":             {other, []string{action}, false},
 		"one from the wrong environment":                 {rdkRole("jmail-email", "prod"), []string{action}, true},
 		"one from the wrong environment, by its name":    {caller{account + "role/other-app/other-app-prod-deploy", nil}, []string{action}, true},
+		"one that fits by a path under it and its name":  {caller{account + "role/other-app/team/other-app-test-deploy", nil}, []string{action}, false},
+		"the right name at a path that only begins so":   {caller{account + "role/other-app-two/other-app-test-deploy", nil}, []string{action}, true},
 		"the right name at another path":                 {caller{account + "role/other-app-test-deploy", nil}, []string{action}, true},
 		"the right path with another name":               {caller{account + "role/other-app/else", nil}, []string{action}, true},
 		"another project":                                {rdkRole("else", "test"), []string{action}, true},
