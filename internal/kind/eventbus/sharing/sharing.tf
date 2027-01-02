@@ -12,7 +12,7 @@ locals {
   bus = split(":", aws_eventbridgev2_event_bus.this.arn)
 
   subscribe_policy = var.subscribe_policy == null ? null : replace(replace(replace(jsonencode(var.subscribe_policy),
-    "{partition}", local.bus[1]), "{account}", local.bus[4]), "{bus}", aws_eventbridgev2_event_bus.this.arn)
+  "{partition}", local.bus[1]), "{account}", local.bus[4]), "{bus}", aws_eventbridgev2_event_bus.this.arn)
 }
 
 # The provider has no resource of its own for this. It only denies: in one account nobody needs leave from the bus, so

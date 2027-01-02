@@ -1,0 +1,8 @@
+kind: policy/logs
+name: our-logs
+description: What is different in this repository
+logs:
+  short: { keep_days: { default: 3 } }
+defaults:
+  # In place of the shared 30 for dev only. The rest is as shared.
+  log: { dev: short }

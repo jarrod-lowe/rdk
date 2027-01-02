@@ -48,7 +48,7 @@ func defaults(file string, bySetting map[string]values) parse.Definition {
 // type, its `default`, and rdk's own.
 func TestDefaults(t *testing.T) {
 	envs := []parse.Definition{env("dev", "dev"), env("stage", "stage"), env("prod-eu", "prod")}
-	logs := func(v values) map[string]values { return map[string]values{"log_retention_days": v} }
+	logs := func(v values) map[string]values { return map[string]values{"timeout_seconds": v} }
 	type in = map[string]Value
 	for name, tt := range map[string]struct {
 		envs     []parse.Definition
@@ -58,18 +58,18 @@ func TestDefaults(t *testing.T) {
 		same     any           // of the first
 	}{
 		"by type, and default for the rest": {envs, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7, "prod": 365}))},
-			map[string]in{"log_retention_days": {"dev": {7, Source{File: "house.yaml", Key: "default"}}, "stage": {7, Source{File: "house.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
+			map[string]in{"timeout_seconds": {"dev": {7, Source{File: "house.yaml", Key: "default"}}, "stage": {7, Source{File: "house.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
 		"rdk's own for a type that is not listed": {envs, nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))},
-			map[string]in{"log_retention_days": {"dev": {30, Source{}}, "stage": {30, Source{}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
+			map[string]in{"timeout_seconds": {"dev": {10, Source{}}, "stage": {10, Source{}}, "prod-eu": {365, Source{File: "house.yaml", Key: "prod"}}}}, nil},
 		"from two policies": {envs, nil, []parse.Definition{defaults("a.yaml", logs(values{"default": 7})), defaults("b.yaml", logs(values{"prod": 365}))},
-			map[string]in{"log_retention_days": {"dev": {7, Source{File: "a.yaml", Key: "default"}}, "stage": {7, Source{File: "a.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "b.yaml", Key: "prod"}}}}, nil},
-		"the definition's own value is first": {envs, map[string]any{"log_retention_days": 14}, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{}, nil},
+			map[string]in{"timeout_seconds": {"dev": {7, Source{File: "a.yaml", Key: "default"}}, "stage": {7, Source{File: "a.yaml", Key: "default"}}, "prod-eu": {365, Source{File: "b.yaml", Key: "prod"}}}}, nil},
+		"the definition's own value is first": {envs, map[string]any{"timeout_seconds": 14}, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{}, nil},
 		"a size is first": {envs, map[string]any{"size_policy": "large"}, []parse.Definition{defaults("house.yaml", map[string]values{"memory_mb": {"default": 256}}), sizes("sizes.yaml", map[string]values{"large": {"default": 384}})},
 			map[string]in{"memory_mb": {"dev": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}, "stage": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}, "prod-eu": {384, Source{File: "sizes.yaml", Key: "default", Field: "size", Entry: "large"}}}}, 384},
 		"only for a type that no environment has": {envs[:1], nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{}, nil},
-		"no environment, one value":               {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{"log_retention_days": {}}, 7},
-		"no environment, and rdk's own for some":  {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{"log_retention_days": {}}, nil},
-		"no environment, and a value for each":    {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"dev": 7, "stage": 7, "prod": 7}))}, map[string]in{"log_retention_days": {}}, 7},
+		"no environment, one value":               {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"default": 7}))}, map[string]in{"timeout_seconds": {}}, 7},
+		"no environment, and rdk's own for some":  {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"prod": 365}))}, map[string]in{"timeout_seconds": {}}, nil},
+		"no environment, and a value for each":    {nil, nil, []parse.Definition{defaults("house.yaml", logs(values{"dev": 7, "stage": 7, "prod": 7}))}, map[string]in{"timeout_seconds": {}}, 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			table, ds := Resolve(append(append(slices.Clone(tt.envs), tt.policies...), function("f", tt.attrs)))
@@ -225,11 +225,11 @@ func TestMessages(t *testing.T) {
 		"the name of an environment": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384, "prod-eu": 512}})},
 			diag.CodePolicyTypeUnknown, "sizes.yaml", `"sizes.large.memory_mb" has the key "prod-eu", which is not a type of environment`,
 			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
-		"the name of an environment, in a default": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"prod-eu": 365}})},
-			diag.CodePolicyTypeUnknown, "house.yaml", `"defaults.log_retention_days" has the key "prod-eu", which is not a type of environment`,
+		"the name of an environment, in a default": {[]parse.Definition{defaults("house.yaml", map[string]values{"timeout_seconds": {"prod-eu": 365}})},
+			diag.CodePolicyTypeUnknown, "house.yaml", `"defaults.timeout_seconds" has the key "prod-eu", which is not a type of environment`,
 			"the keys are dev, stage, prod and default. The environment prod-eu has the type prod"},
-		"one default, twice": {[]parse.Definition{defaults("house.yaml", map[string]values{"log_retention_days": {"default": 7, "prod": 365}}), defaults("more.yaml", map[string]values{"log_retention_days": {"prod": 731}})},
-			diag.CodeDefaultDuplicate, "more.yaml", `"defaults.log_retention_days.prod" is also given in house.yaml`, "keep one of the two"},
+		"one default, twice": {[]parse.Definition{defaults("house.yaml", map[string]values{"timeout_seconds": {"default": 7, "prod": 365}}), defaults("more.yaml", map[string]values{"timeout_seconds": {"prod": 731}})},
+			diag.CodeDefaultDuplicate, "more.yaml", `"defaults.timeout_seconds.prod" is also given in house.yaml`, "keep one of the two"},
 		"twice": {[]parse.Definition{sizes("sizes.yaml", map[string]values{"large": {"default": 384}}), sizes("more.yaml", map[string]values{"large": {"default": 512}})},
 			diag.CodeSizeDuplicate, "sizes.yaml", `the size "large" is also defined in more.yaml`, "keep one of the two"},
 	} {
@@ -687,7 +687,10 @@ func TestGoverns(t *testing.T) {
 		want any // rdk's own value
 		ok   bool
 	}{
-		{"policy/lambda", []string{"defaults", "log_retention_days"}, 30, true},
+		{"policy/lambda", []string{"defaults", "timeout_seconds"}, 10, true},
+		{"policy/logs", []string{"logs", "brief", "keep_days"}, 30, true},
+		{"policy/logs", []string{"defaults", "log"}, nil, true},
+		{"policy/traces", []string{"traces", "never", "record"}, true, true},
 		{"policy/lambda", []string{"sizes", "large", "memory_mb"}, 128, true},
 		{"policy/lambda", []string{"versions_kept"}, 10, true},
 		{"policy/lambda", []string{"defaults", "alarm"}, nil, true}, // it names an entry

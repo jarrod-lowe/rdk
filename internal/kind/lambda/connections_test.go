@@ -162,19 +162,21 @@ func TestCheckKey(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"café_BUCKET_NAME": "grammar", // non-ASCII letter
-		"CAFÉ_BUCKET_NAME": "grammar",
-		"_x":               "grammar", // leading underscore
-		"1ab":              "grammar",
-		"a":                "grammar", // too short
-		"":                 "grammar",
-		"A-B":              "grammar",
-		"AWS_REGION":       "reserved",
-		"AWS_LAMBDA_X":     "reserved",
-		"AWS_XRAY_FOO":     "reserved",
-		"TZ":               "reserved",
-		"RDK_ENVIRONMENT":  "reserved by rdk", // the module's would replace a connection's
-		"RDK_CALLERS":      "reserved by rdk",
+		"café_BUCKET_NAME":  "grammar", // non-ASCII letter
+		"CAFÉ_BUCKET_NAME":  "grammar",
+		"_x":                "grammar", // leading underscore
+		"1ab":               "grammar",
+		"a":                 "grammar", // too short
+		"":                  "grammar",
+		"A-B":               "grammar",
+		"AWS_REGION":        "reserved",
+		"AWS_LAMBDA_X":      "reserved",
+		"AWS_XRAY_FOO":      "reserved",
+		"TZ":                "reserved",
+		"RDK_ENVIRONMENT":   "reserved by rdk", // the module's would replace a connection's
+		"RDK_CALLERS":       "reserved by rdk",
+		"RDK_LOWEST_LEVEL":  "reserved by rdk",
+		"RDK_RECORD_TRACES": "reserved by rdk",
 		// The output `type` of a target called rdk-environment.
 		New().DeliveredKey("rdk-environment", "type"): "reserved by rdk",
 		"_HANDLER":         "grammar", // also reserved, but fails the grammar first
@@ -195,7 +197,7 @@ func TestCheckKey(t *testing.T) {
 func TestModuleCallInputsAreInTheStaticList(t *testing.T) {
 	in, err := New().ModuleCall(map[string]any{
 		"name": "x", "description": "d", "memory_mb": 256, "timeout_seconds": 5,
-		"log_retention_days": 7, "variables": map[string]any{"GREETING": "Kia ora"},
+		"variables": map[string]any{"GREETING": "Kia ora"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +244,7 @@ func codes(fes []schema.FieldError) []string {
 // dev is one environment. rdk's own variables have rdkBytes there.
 var dev = []naming.Environment{{Name: "dev", Type: "dev"}}
 
-const rdkBytes = len("RDK_ENVIRONMENT" + "dev" + "RDK_ENVIRONMENT_TYPE" + "dev")
+const rdkBytes = len("RDK_ENVIRONMENT" + "dev" + "RDK_ENVIRONMENT_TYPE" + "dev" + "RDK_RECORD_TRACES" + "false" + "RDK_LOWEST_LEVEL" + "debug")
 
 func TestEnvironmentExactlyAtTheQuotaIsAccepted(t *testing.T) {
 	// 2 + 2046 + 2 + 2046 = 4096.
@@ -264,7 +266,7 @@ func TestEnvironmentOneByteOverTheQuotaWillExceedIt(t *testing.T) {
 }
 
 func TestEnvironmentThatCouldExceedTheQuotaGivesTheRange(t *testing.T) {
-	// Keys 2+2 = 4. With rdk's: min 4+100+100+41 = 245 fits; max 4+4000+100 = 4104 does not.
+	// Keys 2+2 = 4. With rdk's: min 4+100+100+84 = 288 fits; max 4+4000+100 = 4104 does not.
 	fes := New().CheckReceived(nil, []offer.Rendered{
 		pair(t, "a", "K0", offer.Between(100, 4000-rdkBytes)),
 		pair(t, "b", "K1", offer.Exactly(100)),
@@ -272,7 +274,7 @@ func TestEnvironmentThatCouldExceedTheQuotaGivesTheRange(t *testing.T) {
 	if len(fes) != 1 || fes[0].Code != diag.CodeEnvironmentTooLarge {
 		t.Fatalf("%+v", fes)
 	}
-	for _, want := range []string{"could exceed", "245–4104", "4096"} {
+	for _, want := range []string{"could exceed", "288–4104", "4096"} {
 		if !strings.Contains(fes[0].Summary, want) {
 			t.Errorf("summary %q lacks %q", fes[0].Summary, want)
 		}

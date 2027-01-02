@@ -248,7 +248,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
 rdk believes what the definitions say. It does not look at the data, or at what code does with it. It compares the two
 ends of each connection and of each call of an API, and reports data that would go where it may not be. It also looks at
-the Regions, the versions of TLS and the logs of each definition. It cannot check:
+the Regions, the versions of TLS, the logs and the traces of each definition. It cannot check:
 
 - What your own Terraform does inside, with the values that it takes with `ref` too, and what hooks do.
 - What a function sends to the internet.
@@ -258,8 +258,10 @@ the Regions, the versions of TLS and the logs of each definition. It cannot chec
 - The email of a user pool, which AWS can send through other Regions. A pool in Melbourne sends it through Sydney and
   Singapore.
 - Whether code asks AWS for an address without TLS. AWS's own libraries use TLS unless they are told not to.
+- What is in a log or in traces. Each has the classification of its definition, unless a person gave it another.
 
-Traces are kept for 30 days, and what the steps of a standard step function got for 90. Nobody can change that. `maximum_log_retention_days` is about logs only.
+AWS keeps traces for 30 days, and nobody can change that. So with less than that in `maximum_trace_retention_days`, there may
+be none. It keeps what the steps of a standard step function got for 90 days, and rdk compares that with nothing.
 
 People who log in to see their own data are no connection either. The classifications are:
 
@@ -268,7 +270,8 @@ People who log in to see their own data are no connection either. The classifica
 
 Everything that rdk makes from the definitions, and that AWS can tag, has the tag `rdk:classification`:
 
-- What belongs to a definition has the tag of that definition, such as its log group and its role.
+- What belongs to a definition has the tag of that definition, such as its role. So has its log group, unless the
+  definition says under `$logs` that its log has another classification.
 - What handles no data has `rdk:none`, such as an alarm or a certificate. So does what has no classification.
 - A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it. What takes
   events from a bus to a queue has only the project's own tags, and the queue has this one.
@@ -911,3 +914,4 @@ Connects to:
   - Settings: `event: order-placed`, `filter: {"new":{"SK":[{"starts_with":"ORDER#"}]}}`, `on: ["added"]`, `reshape: {"delivery":{"city":"${new.delivery.city}","country":"${new.delivery.country}"},"lines":[{"count":1,"sku":"${new.sku}"}],"orderId":"${new.orderId}"}`, `schemas: ["order-placed"]`
 - events (event-bus)
   - Settings: `event: order-paid`, `filter: {"new":{"paid":[true]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}"}`, `schemas: ["order-paid"]`
+- `$logs`: the default policy

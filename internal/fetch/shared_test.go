@@ -21,7 +21,7 @@ const (
 	rulesAt2   = "https://codeload.github.com/acme/rdk-policies/tar.gz/refs/tags/v2.0.0"
 	oneCommit  = "1111111111111111111111111111111111111111"
 	twoCommit  = "2222222222222222222222222222222222222222"
-	functions  = "kind: policy/lambda\nname: functions\ndescription: d\nsizes:\n  large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  log_retention_days: { default: 30, prod: 365 }\n"
+	functions  = "kind: policy/lambda\nname: functions\ndescription: d\nsizes:\n  large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  timeout_seconds: { default: 30, prod: 365 }\n"
 	rulesCopy  = "rdk-fetched/house-rules/functions.yaml"
 	recordCopy = "rdk-fetched/house-rules/record.json"
 )
@@ -117,7 +117,7 @@ func TestFetchSharedPolicies(t *testing.T) {
 	if _, err := apply.Run(m, "test"); err == nil || !strings.Contains(err.Error(), "are of https://github.com/acme/rdk-policies at v1.2.0, and the definition asks for") {
 		t.Errorf("apply after a change of version: %v", err)
 	}
-	served[rulesAt2] = policies(t, twoCommit, map[string]string{"functions.yaml": "kind: policy/lambda\nname: functions\ndescription: other\nsizes:\n  large: { memory_mb: { default: 384, prod: 1024 } }\n  huge: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  log_retention_days: { default: 30 }\n  timeout_seconds: { default: 20 }\n"})
+	served[rulesAt2] = policies(t, twoCommit, map[string]string{"functions.yaml": "kind: policy/lambda\nname: functions\ndescription: other\nsizes:\n  large: { memory_mb: { default: 384, prod: 1024 } }\n  huge: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  timeout_seconds: { default: 30 }\n  memory_mb: { default: 256 }\n"})
 	report, err = Run(t.Context(), m, serving(served), []string{"house-rules"})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestFetchSharedPolicies(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"policy/lambda: defaults.log_retention_days.prod is gone, and was 365", "policy/lambda: defaults.timeout_seconds.default is new: 20", "policy/lambda: sizes.large.memory_mb.prod is 1024, and was 512"}; !slices.Equal(values, want) {
+	if want := []string{"policy/lambda: defaults.memory_mb.default is new: 256", "policy/lambda: defaults.timeout_seconds.prod is gone, and was 365", "policy/lambda: sizes.large.memory_mb.prod is 1024, and was 512"}; !slices.Equal(values, want) {
 		t.Errorf("%q", values)
 	}
 	got = summaries(report.Files)
@@ -306,7 +306,7 @@ func TestCheckSharedPolicies(t *testing.T) {
 	if ds := problems(t, err); len(ds) != 1 || ds[0].Code != diag.CodeFetchedEdited {
 		t.Errorf("%s", summaries(ds))
 	}
-	if report, err := Run(t.Context(), m, served, nil); err != nil || string(m.Files()[rulesCopy]) != functions || !strings.Contains(summaries(report.Files), "log_retention_days.prod is 365, and was 731") {
+	if report, err := Run(t.Context(), m, served, nil); err != nil || string(m.Files()[rulesCopy]) != functions || !strings.Contains(summaries(report.Files), "timeout_seconds.prod is 365, and was 731") {
 		t.Errorf("%v, %s", err, summaries(report.Files))
 	}
 }

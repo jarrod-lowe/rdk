@@ -1890,6 +1890,7 @@ a level for `lambda`, until DD-36.)
 
 **Decision (the user's, 2026-12-27).** A policy's `defaults` say what a function gets for `memory_mb`, `timeout_seconds` or
 `log_retention_days` when its definition says nothing. `log_retention_days` is new. The design is the same as DD-29's.
+(Superseded in part by DD-90: how long logs are kept is now `keep_days` in a `policy/logs`, for every kind that has a log.)
 
 - **The first that says something holds:** the definition (its own number, or its size), then a policy's default, then rdk's
   own. A kind marks these settings in its schema with rdk's own value (`RdkDefault`).
@@ -4566,7 +4567,7 @@ Of `policy/audit` and the pipeline:
 ## DD-89 — Schemas are files in one directory, and connections name them
 
 **Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
-`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 and 2 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, and using them in an API's document. The others are in the backlog (B50).
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 to 3 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, and the send function for queues. The others are in the backlog (B50).
 
 **Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
 
@@ -4599,6 +4600,18 @@ Of `policy/audit` and the pipeline:
   nothing there, and it doesn't say so: a missing `additionalProperties: false` at the top of a file, and anything in a file that a file names. `openapi.sh` puts the project's own file and line in each finding, and refuses a copy that is older than what it is made of.
 - **A document that uses no file is read, published and checked as before.**
 
+**Sending to a queue** (part 3, `internal/kind/queue/sending.go`):
+
+- **Each function has a client of its own for each queue,** in `rdk-managed/lambda/<function>/send/<queue>/`, with a method for each schema that its connection names. So its code can't send a schema that the connection doesn't say. Live updates have
+  one client for all functions, as its channels are the same for each of them.
+- **A connection without schemas gets nothing,** not even the client of SQS in `go.mod`. Its output is as before.
+- **In a function with limits, the client sends with the function's own credentials,** through `lambdalimits`, as a secret is read there. It can send and do nothing else, and doesn't give the credentials away. The credentials of a limit can't reach a queue. To let them
+  would be more in each of their policies, and would narrow nothing: a queue has no part that belongs to one caller.
+- **A queue whose name can't be a Go package gets `queue` after it,** and no error. A new name for a queue that is in use would leave its messages behind.
+- **An error has AWS's code only,** as its text can quote what was sent.
+- **`U+FFFE` and `U+FFFF` are written as escapes.** JSON allows both as they are, and SQS refuses them.
+- **Not there:** several messages in one call, message attributes, and a wait for one message. Nobody needs them yet.
+
 **Not chosen.**
 
 - A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
@@ -4610,13 +4623,60 @@ Of `policy/audit` and the pipeline:
 **Residual risk / still open.**
 
 - **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
-- **rdk believes what a function or Terraform says that it sends.** Until part 3, a function still sends with AWS's own library, so it can name one schema and send another.
+- **rdk believes what a function or Terraform says that it sends.** A function still has the queue's address, and with AWS's own library it can send anything.
+- **AWS doesn't hold what a function with limits sends to one caller.** The README says so.
 - **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
 - **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
 - **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.
 - **An answer of an API with a fixed value that is not filled in is logged, and still sent,** as any answer that doesn't fit.
 - **A schema that contains itself gives a warning of vacuum's** in the code check, as in an API's own document. It passes.
 - **A step that sends to a queue or a bus names no schema,** as expressions make its data.
+
+---
+
+## DD-90 — Logs and traces are connections, with policies
+
+**Decision (the user's, 2027-01-02).** Everything with a log or with traces has a connection to them, without saying so. A definition names `$logs` or `$traces` under `connections` only to change something. Two kinds of policy say what holds
+for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `policy/traces` (`record`). `log_retention_days` is gone from `lambda`, `http-api` and their policies. A classification can have `maximum_trace_retention_days`. The design is
+`docs/superpowers/specs/2027-01-02-logs-and-traces-design.md`.
+
+**Why.** rdk made logs and traces by itself, and no definition stood for them. So there was no place to say which data is in them, and only functions and APIs could say how long logs are kept. Data goes to both as it does along any other connection.
+
+- **They are connections, as `$output` is** (DD-78). So a statement about their data has the three fields that it has everywhere, and the connection graph, `rdk explain` and the README show where that data goes. Each is a list with exactly one entry.
+- **A policy about all kinds, as `policy/alarms` is,** and not a default in the policy of each kind. Logs are one thing to whoever pays for them or has to delete them.
+- **An entry has a name,** as a size does (DD-29), and the order is that of every setting: the definition's entry, the repository's default, a shared one (DD-79), rdk's own. What an entry leaves out has rdk's own value.
+- **The default policy is what rdk did before:** 30 days, from `info` up, and traces recorded.
+- **A level where there is none is no error,** as the policy is for all kinds. `$logs` or `$traces` itself, where there is none, is an error that says what has one.
+- **rdk's function for the numbers of CDNs follows the default.** It has no definition that could name an entry, and its log has no data of the project's.
+- **`record: false` has three parts,** since with AWS's switch off code can still send traces. Lambda starts none (`PassThrough`), rdk's code in the function records none, and the role is denied `xray:Put*`. rdk's code sets
+  `OTEL_TRACES_SAMPLER` itself when the function starts, so a definition's own variable of that name changes nothing.
+- **The `trace_id` stays in the lines of the log.** It still says which lines are of one call, and finds nothing in X-Ray.
+- **Every environment has the same resources** (DD-9). The policy `traces` is in each function's role, and `RDK_LOWEST_LEVEL` and `RDK_RECORD_TRACES` in its variables, whatever they say. So every function has up to 43 bytes fewer for its own variables.
+- **rdk's own logger goes by `lowest_level`,** which the function gets as `RDK_LOWEST_LEVEL`. Lambda's `application_log_level` is `DEBUG` with `debug`, and otherwise always `INFO`. It was to have the level itself, but the live test showed that
+  from `WARN` up Lambda also drops text that has no level, and so the text with which a Go program crashes. So at `warn` and `error` only what goes through `slog` or `log` is filtered, and what other code writes by itself stays.
+- **Lambda's own lines stay at `INFO`,** as they have the times and the memory of each run.
+- **A log or traces with a stated classification are checked by that one's rules,** and the rest of the definition by its own: the Regions, `logs_kept_too_long` and `traces_kept_too_long`. An exception is for the definition with both.
+- **AWS keeps traces for 30 days, and nobody can change that.** The limit is there all the same (the user's), as somebody who promises less then finds out. Less than 30 is a rule for no traces.
+- **A statement about traces that nothing records is no error,** as that can differ by environment.
+- **The audit report (DD-88) has both among the connections,** with the entry and the classification, and a lowered one in its list of what is less safe. No value of the three settings is less safe by itself: more that is recorded is more to
+  look at after a mistake, and more for somebody to see who should not.
+- **The roles and `RolesVersion` stay.** The apply role may already manage the project's log groups and the policies of its functions' roles.
+
+**Not chosen.**
+
+- A block such as `logs:` in each definition: it would need fields of its own for the classification, and the graph would not show it.
+- `enabled` on `$traces` itself: a policy's entry can differ by type of environment, and be shared.
+- Keeping `log_retention_days` beside the policy: there would be two places for one number.
+
+**Residual risk / still open.**
+
+- **The live test ran on 2 January 2027,** with the real roles. The upgrade changed only the functions, in place. The apply role changed the days, the tags, the levels and the tracing of everything there and back, and deleted it all. With
+  `record: false` nothing reached X-Ray: not a call whose caller's trace was recorded, not a trace that code sent itself, and not one of a tracer of its own. The change to the level came from that test. One function was then deployed again with it: at `warn` and `error` the text of a crash stays.
+- **rdk does not look at what the code logs.** A lower classification is as good as the check of whoever wrote the reason.
+- **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
+- **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
+- **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
+- A key of the project's own for logs is part 2, in the [backlog](backlog.md#b52-settings-for-logs-and-traces-what-is-left).
 
 ---
 

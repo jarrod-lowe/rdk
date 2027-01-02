@@ -119,6 +119,8 @@ Connects to:
 - photos (s3-bucket)
   - Settings: ` + "`profile: read-only`" + `
   - Receives: ` + "`PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`" + `
+- ` + "`$logs`" + `: the default policy
+- ` + "`$traces`" + `: the default policy
 `
 	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme+noEnvironmentsText); rest != want {
 		t.Errorf("connections section:\n got: %q\nwant: %q", rest, want)
@@ -633,6 +635,15 @@ deployment:
 ` + "```sh" + `
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ` + "```" + `
+
+## Connections
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- ` + "`$logs`" + `: the default policy
+- ` + "`$traces`" + `: the default policy
 `
 	if rest := strings.TrimPrefix(withoutDeployments(t, got), readme); rest != want {
 		t.Errorf("README:\n got: %q\nwant: %q", rest, want)

@@ -22,3 +22,12 @@ variable "log_group_name" {
   type        = string
   description = "Name of the function's log group, as chosen by the naming policy."
 }
+
+variable "logs" {
+  type = object({
+    keep_days = optional(number, 30)
+  })
+  default     = {}
+  nullable    = false
+  description = "How many days the function's log is kept."
+}

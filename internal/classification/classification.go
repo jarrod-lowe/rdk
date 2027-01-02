@@ -35,10 +35,20 @@ type Class struct {
 	Encryption, MinimumTLS string
 	// MaximumLogDays is the longest that logs are kept, or 0 for any time.
 	MaximumLogDays int
+	// MaximumTraceDays is the longest that traces are kept, or 0 for any time.
+	MaximumTraceDays int
 }
 
 // LogDays is the longest that logs are kept, in words.
 func (c Class) LogDays() string { return days(c.MaximumLogDays) }
+
+// TraceDays is the same for traces.
+func (c Class) TraceDays() string { return days(c.MaximumTraceDays) }
+
+// NoTraces reports whether AWS keeps traces for longer than the classification allows, so that there can be none.
+func (c Class) NoTraces() bool {
+	return c.MaximumTraceDays > 0 && c.MaximumTraceDays < schema.TraceRetentionDays
+}
 
 // Resource is a definition whose kind handles data.
 type Resource struct {
@@ -82,6 +92,8 @@ type Table struct {
 	replaced  []Replaced
 	// stated is, for what has no classification, those of the data that connections and calls say it gets or gives.
 	stated map[string][]string
+	// logs and traces are, by definition, the classification that it says its log and its traces have (DD-90).
+	logs, traces map[string]string
 }
 
 // Any reports whether the project has classifications. If not, rdk does nothing about them.
@@ -117,6 +129,12 @@ func (t Table) Of(name string) string {
 	}
 	return policy.Unclassified
 }
+
+// LogsOf is the classification of what a definition logs: what its $logs say, or its own. It is what its log's tag says.
+func (t Table) LogsOf(name string) string { return cmp.Or(t.logs[name], t.Of(name)) }
+
+// TracesOf is the same of its traces.
+func (t Table) TracesOf(name string) string { return cmp.Or(t.traces[name], t.Of(name)) }
 
 // classesOf is the classifications whose rules hold for a definition: its own, or without one, those of the data that
 // its connections say it handles.
@@ -175,10 +193,16 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		}
 		t.resources = append(t.resources, Resource{Name: d.Name, Kind: d.Kind, File: d.File, Class: class})
 	}
-	t.stated = map[string][]string{}
+	t.stated, t.logs, t.traces = map[string][]string{}, map[string]string{}, map[string]string{}
 	for _, s := range Statements(defs) {
+		switch _, known := t.classes[s.Class]; {
+		case known && s.Record == schema.LogsName:
+			t.logs[s.Definition] = s.Class
+		case known && s.Record == schema.TracesName:
+			t.traces[s.Definition] = s.Class
+		}
 		for _, end := range []string{s.Definition, s.To} {
-			if !s.Result && !slices.Contains(t.stated[end], s.Class) {
+			if !s.Result && s.Record == "" && !slices.Contains(t.stated[end], s.Class) {
 				t.stated[end] = append(t.stated[end], s.Class)
 			}
 		}
@@ -272,6 +296,7 @@ func (t Table) readClasses(defs []parse.Definition) []diag.Diagnostic {
 			c.Encryption, _ = class[policy.EncryptionField].(string)
 			c.MinimumTLS, _ = class[policy.MinimumTLSField].(string)
 			c.MaximumLogDays, _ = class[policy.MaximumLogsField].(int)
+			c.MaximumTraceDays, _ = class[policy.MaximumTracesField].(int)
 			t.classes[name] = c
 		}
 	}

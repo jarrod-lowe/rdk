@@ -1005,6 +1005,7 @@ Connects to:
 
 - news (event-bus)
   - Settings: `event: account-removed`, `filter: {"old":{"kind":["account"]}}`, `on: ["removed"]`, `reshape: {"accountId":"${old.accountId}","plan":"${old.plan}"}`
+- `$logs`: the default policy
 
 ### close-account (stepfunction)
 
@@ -1030,6 +1031,7 @@ Connects to:
 - news (event-bus)
   - Settings: `event: files-erased`
   - Receives: `news/arn`
+- `$logs`: the default policy
 
 ### letters (queue)
 

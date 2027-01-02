@@ -731,3 +731,5 @@ Connects to:
 
 - mail (external-addresses)
   - Receives: `MAIL_LOGIN_ISSUER`, `MAIL_LOGIN_WEB_CLIENT_ID`, `MAIL_RAW_EMAIL_ARN`, `MAIL_RAW_EMAIL_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy

@@ -14,6 +14,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // The locals of classificationFile. One is for a definition's own data, and the other for what never has any.
@@ -117,9 +118,12 @@ func refersTo(e hclsyntax.Expression, root, name string) bool {
 }
 
 // endsWith reports whether tags are the local, or a merge whose last part it is, so that nothing in the module
-// can put another value over it. They can be in a local themselves.
+// can put another value over it. They can be in a local themselves. A log's can be what the definition's $logs says
+// of it instead (DD-90).
 func endsWith(tags hclsyntax.Expression, local string, locals map[string]hclsyntax.Expression) bool {
 	switch e := tags.(type) {
+	case *hclsyntax.ConditionalExpr:
+		return refersTo(e.Condition, "var", schema.InputLogs) && refersTo(e.FalseResult, "var", schema.InputLogs) && endsWith(e.TrueResult, local, locals)
 	case *hclsyntax.FunctionCallExpr:
 		return e.Name == "merge" && endsWith(e.Args[len(e.Args)-1], local, locals)
 	case *hclsyntax.ScopeTraversalExpr:
@@ -221,6 +225,8 @@ func TestAResourceWithoutItsClassificationIsFound(t *testing.T) {
 		"no tags":             {"resource \"aws_iam_role\" \"x\" {}\n", "aws_iam_role.x: its tags"},
 		"other tags":          {"resource \"aws_iam_role\" \"x\" {\n  tags = { a = \"b\" }\n}\n", "aws_iam_role.x: its tags"},
 		"a tag that can lose": {"resource \"aws_iam_role\" \"x\" {\n  tags = merge(local.classification_tag, var.more)\n}\n", "aws_iam_role.x: its tags"},
+		"a log's own":         {"resource \"aws_iam_role\" \"x\" {\n  tags = var.logs.classification == null ? local.classification_tag : { a = var.logs.classification }\n}\n", ""},
+		"another choice":      {"resource \"aws_iam_role\" \"x\" {\n  tags = var.more == null ? local.classification_tag : { a = var.more }\n}\n", "aws_iam_role.x: its tags"},
 		"an alarm with data":  {"resource \"aws_cloudwatch_metric_alarm\" \"x\" {\n  tags = local.classification_tag\n}\n", "local.no_data_tag"},
 		"a type that is new":  {"resource \"aws_sns_topic\" \"x\" {}\n", "does not say whether AWS can tag a aws_sns_topic"},
 		"one more of Cloud Control's": {"resource \"aws_cloudcontrolapi_resource\" \"x\" {\n  type_name = \"AWS::SNS::Topic\"\n}\n",

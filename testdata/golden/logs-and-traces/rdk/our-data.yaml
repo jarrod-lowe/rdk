@@ -1,0 +1,19 @@
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+    may_be_public: true
+    regions: anywhere
+    can_become: [internal]
+  internal:
+    description: IDs, sizes and counts that identify nobody
+    regions: anywhere
+    can_become: [protected]
+  protected:
+    description: Notes, addresses and logins
+    regions: [ap-southeast-2]
+    maximum_log_retention_days: 30
+    # Fewer than the 30 for which AWS keeps them, so nothing may record any.
+    maximum_trace_retention_days: 7

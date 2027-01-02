@@ -333,6 +333,10 @@ Connected from:
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - intake (stepfunction)
@@ -344,6 +348,8 @@ Connects to:
 
 - intake (stepfunction)
   - Settings: `profile: answer`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 
@@ -397,6 +403,13 @@ Connected from:
 - desk (lambda)
   - Settings: `profile: answer`
 
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### news (terraform)
 
 Connected from:
@@ -420,6 +433,7 @@ Connects to:
 - archive (s3-bucket)
   - Settings: `profile: read-only`
   - Receives: `archive/bucket_arn`, `archive/bucket_name`
+- `$logs`: the default policy
 
 Connected from:
 
