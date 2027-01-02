@@ -1,0 +1,352 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Desk",
+    "version": "1",
+    "description": "Parcels, for the people at the desk",
+    "contact": {
+      "name": "Support",
+      "url": "https://parcels.test/help"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://desk.parcels.test",
+      "description": "Production"
+    }
+  ],
+  "tags": [
+    {
+      "name": "parcels",
+      "description": "Parcels"
+    }
+  ],
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "x-rdk-function": "clerk",
+  "paths": {
+    "/parcels": {
+      "post": {
+        "operationId": "addParcel",
+        "summary": "Hand in a parcel",
+        "tags": [
+          "parcels"
+        ],
+        "requestBody": {
+          "description": "The parcel",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Parcel"
+              },
+              "example": {
+                "type": "parcel",
+                "to": {
+                  "country": "NZ"
+                },
+                "weight": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "id": "a1",
+                  "parcel": {
+                    "type": "parcel",
+                    "to": {
+                      "country": "NZ"
+                    },
+                    "weight": 2
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/home": {
+      "put": {
+        "operationId": "setHome",
+        "summary": "Say where parcels without an address go",
+        "tags": [
+          "parcels"
+        ],
+        "requestBody": {
+          "description": "The address",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Home"
+              },
+              "example": {
+                "country": "NZ"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The address as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Address"
+                },
+                "example": {
+                  "country": "NZ"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Problem": {
+        "description": "What went wrong",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "title": "No"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Home": {
+        "$ref": "#/components/schemas/Address",
+        "description": "Where parcels without an address go"
+      },
+      "Problem": {
+        "type": "object",
+        "description": "A fault",
+        "required": [
+          "title"
+        ],
+        "example": {
+          "title": "No"
+        },
+        "properties": {
+          "title": {
+            "type": "string",
+            "pattern": "^.*$",
+            "example": "No"
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object",
+        "description": "What the desk gives for a parcel",
+        "required": [
+          "id",
+          "parcel"
+        ],
+        "example": {
+          "id": "a1",
+          "parcel": {
+            "type": "parcel",
+            "to": {
+              "country": "NZ"
+            },
+            "weight": 2
+          }
+        },
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+$",
+            "example": "a1"
+          },
+          "parcel": {
+            "$ref": "#/components/schemas/Parcel"
+          },
+          "pickedUpAt": {
+            "$ref": "#/components/schemas/Address"
+          }
+        }
+      },
+      "Address": {
+        "description": "Where something is delivered",
+        "type": "object",
+        "required": [
+          "country"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "country": "NZ",
+            "city": "Nelson"
+          }
+        ],
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$",
+            "maxLength": 2,
+            "examples": [
+              "NZ"
+            ]
+          },
+          "city": {
+            "type": "string",
+            "pattern": "^[^\\n]*$",
+            "maxLength": 80,
+            "examples": [
+              "Nelson"
+            ]
+          }
+        }
+      },
+      "Parcel": {
+        "description": "A parcel to pack and send",
+        "type": "object",
+        "required": [
+          "type",
+          "to",
+          "weight"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "type": "parcel",
+            "to": {
+              "country": "NZ"
+            },
+            "weight": 2
+          }
+        ],
+        "properties": {
+          "type": {
+            "const": "parcel",
+            "examples": [
+              "parcel"
+            ]
+          },
+          "to": {
+            "$ref": "#/components/schemas/Address",
+            "description": "Who gets it"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "weight": {
+            "$ref": "#/components/schemas/Parcel/$defs/kilos"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Parcel/$defs/kilos"
+          },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "slow",
+              "fast"
+            ],
+            "default": "slow",
+            "examples": [
+              "fast"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[^\\n]*$",
+            "maxLength": 200,
+            "examples": [
+              "Fragile"
+            ]
+          },
+          "returnTo": {
+            "description": "Where it goes if nobody takes it, or null to throw it away",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "examples": [
+              {
+                "country": "AU"
+              }
+            ]
+          },
+          "with": {
+            "description": "What goes in the same box",
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            },
+            "examples": [
+              []
+            ]
+          }
+        },
+        "$defs": {
+          "kilos": {
+            "type": "number",
+            "description": "A weight in kilograms",
+            "exclusiveMinimum": 0,
+            "maximum": 30,
+            "examples": [
+              2.5
+            ]
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "type": "http",
+        "scheme": "aws4-hmac-sha256",
+        "x-rdk-auth": "iam",
+        "description": "Signed by a role of AWS"
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/schemas"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
@@ -156,9 +157,10 @@ func unwantedWarnings(store repofs.Store, defs []parse.Definition) []diag.Diagno
 // fetch: they say what of a copy the project uses. The error is all that rdk apply would say of
 // the copies and the connections.
 func Uses(store repofs.Store, defs []parse.Definition) (map[string][]map[string]any, error) {
-	defs, wrong := readDocuments(store, defs)
+	set, schemaDiags := schemas.Load(store)
+	defs, wrong := readDocuments(store, defs, set, connect.Error(schemaDiags) == nil)
 	defs, missing := readFetched(store, defs)
-	if err := connect.Error(append(wrong, missing...)); err != nil {
+	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {
 		return nil, err
 	}
 	defs, _ = giveTypes(withUses(defs))

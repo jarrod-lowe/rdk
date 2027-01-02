@@ -870,9 +870,8 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 
 ## B50: Schemas in one place: what is left
 
-Part 1 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) is built: the files in `schemas/`, their Go types, naming them, and comparing what a schedule and a table send. Left, in this order, each a pull request of its own:
+Parts 1 and 2 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, and using them in an API's document. Left, in this order, each a pull request of its own:
 
-- **Part 2: a schema in an API's document.** `$ref: ../schemas/address.yaml` works there, the API uses the same Go type, and the published document has a copy of the schema in it.
 - **Part 3: a send function for queues,** for each schema that a function's connection names, such as `h.work.SendIndexJob(ctx, job)`. Then one live test, which needs the user's approval first.
 - **Part 4: `policy/schemas`, and classifying a schema and its fields** (`x-rdk-data-classification`), with the tags in Go. Until then `rdk apply` refuses that keyword. The policy finds a connection that names no schema, also where only the other side does.
 - **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`.
@@ -967,7 +966,7 @@ shouldn't, and can only make a good guess.
 
 **What it does.** rdk makes TypeScript types from `schemas/`, and from an API's document, for the web apps of the project.
 
-**What it touches.** The type maker in `internal/openapi/apigen`, which has the schemas in a form that isn't Go's, and where an app finds what rdk makes. Part 2 of [B50](#b50-schemas-in-one-place-what-is-left) comes first, so that an API and live updates share a type.
+**What it touches.** The type maker in `internal/openapi/apigen`, which has the schemas in a form that isn't Go's, and where an app finds what rdk makes. An API and live updates can share a schema, and then one type is enough for both.
 
 **Open question.** Whether the types are enough, or an app also needs a client for the API and for live updates.
 

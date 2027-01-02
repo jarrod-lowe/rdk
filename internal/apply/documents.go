@@ -19,20 +19,26 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/schemas"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // readDocuments reads the files that definitions name, such as an API's OpenAPI document,
 // and puts what is in each with its definition. Everything after it depends on that, so as
 // with a definition that does not parse, any problem is reported at once and alone. defs is
-// not modified.
-func readDocuments(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
+// not modified. A document can use the project's schemas, in set. If those are not right, usable is false, and a document
+// that could use one waits: what is wrong in it could be only that.
+func readDocuments(store repofs.Store, defs []parse.Definition, set schemas.Set, usable bool) ([]parse.Definition, []diag.Diagnostic) {
 	out := slices.Clone(defs)
 	var ds []diag.Diagnostic
 	for i, d := range out {
 		k, _ := kind.Lookup(d.Kind)
 		r, ok := k.(kind.DocumentReader)
 		if !ok {
+			continue
+		}
+		user, usesSchemas := k.(kind.SchemaUser)
+		if usesSchemas && !usable {
 			continue
 		}
 		file, field := r.DocumentPath(d.Attrs)
@@ -49,7 +55,13 @@ func readDocuments(store repofs.Store, defs []parse.Definition) ([]parse.Definit
 			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: field, Summary: summary, Hint: hint})
 			continue
 		}
-		attrs, wrong := r.WithDocument(d.Attrs, raw)
+		var attrs map[string]any
+		var wrong []diag.Diagnostic
+		if usesSchemas {
+			attrs, wrong = user.WithDocumentAndSchemas(d.Attrs, raw, set.Raw())
+		} else {
+			attrs, wrong = r.WithDocument(d.Attrs, raw)
+		}
 		ds = append(ds, wrong...)
 		out[i].Attrs = attrs
 	}

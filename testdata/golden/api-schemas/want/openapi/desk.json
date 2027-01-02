@@ -1,0 +1,350 @@
+{
+  "components": {
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "title": "No"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "What went wrong"
+      }
+    },
+    "schemas": {
+      "Address": {
+        "additionalProperties": false,
+        "description": "Where something is delivered",
+        "examples": [
+          {
+            "city": "Nelson",
+            "country": "NZ"
+          }
+        ],
+        "properties": {
+          "city": {
+            "examples": [
+              "Nelson"
+            ],
+            "maxLength": 80,
+            "pattern": "^[^\\n]*$",
+            "type": "string"
+          },
+          "country": {
+            "examples": [
+              "NZ"
+            ],
+            "maxLength": 2,
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "type": "object"
+      },
+      "Home": {
+        "$ref": "#/components/schemas/Address",
+        "description": "Where parcels without an address go"
+      },
+      "Parcel": {
+        "$defs": {
+          "kilos": {
+            "description": "A weight in kilograms",
+            "examples": [
+              2.5
+            ],
+            "exclusiveMinimum": 0,
+            "maximum": 30,
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "description": "A parcel to pack and send",
+        "examples": [
+          {
+            "to": {
+              "country": "NZ"
+            },
+            "type": "parcel",
+            "weight": 2
+          }
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Parcel/$defs/kilos"
+          },
+          "note": {
+            "examples": [
+              "Fragile"
+            ],
+            "maxLength": 200,
+            "pattern": "^[^\\n]*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "returnTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it goes if nobody takes it, or null to throw it away",
+            "examples": [
+              {
+                "country": "AU"
+              }
+            ]
+          },
+          "speed": {
+            "default": "slow",
+            "enum": [
+              "slow",
+              "fast"
+            ],
+            "examples": [
+              "fast"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/Address",
+            "description": "Who gets it"
+          },
+          "type": {
+            "const": "parcel",
+            "examples": [
+              "parcel"
+            ]
+          },
+          "weight": {
+            "$ref": "#/components/schemas/Parcel/$defs/kilos"
+          },
+          "with": {
+            "description": "What goes in the same box",
+            "examples": [
+              []
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "type",
+          "to",
+          "weight"
+        ],
+        "type": "object"
+      },
+      "Problem": {
+        "description": "A fault",
+        "example": {
+          "title": "No"
+        },
+        "properties": {
+          "title": {
+            "example": "No",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "Receipt": {
+        "description": "What the desk gives for a parcel",
+        "example": {
+          "id": "a1",
+          "parcel": {
+            "to": {
+              "country": "NZ"
+            },
+            "type": "parcel",
+            "weight": 2
+          }
+        },
+        "properties": {
+          "id": {
+            "example": "a1",
+            "pattern": "^[a-z0-9]+$",
+            "type": "string"
+          },
+          "parcel": {
+            "$ref": "#/components/schemas/Parcel"
+          },
+          "pickedUpAt": {
+            "$ref": "#/components/schemas/Address"
+          }
+        },
+        "required": [
+          "id",
+          "parcel"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Support",
+      "url": "https://parcels.test/help"
+    },
+    "description": "Parcels, for the people at the desk",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Desk",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/home": {
+      "put": {
+        "operationId": "setHome",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "country": "NZ"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Home"
+              }
+            }
+          },
+          "description": "The address",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "country": "NZ"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Address"
+                }
+              }
+            },
+            "description": "The address as it is now"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Say where parcels without an address go",
+        "tags": [
+          "parcels"
+        ]
+      }
+    },
+    "/parcels": {
+      "post": {
+        "operationId": "addParcel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "to": {
+                  "country": "NZ"
+                },
+                "type": "parcel",
+                "weight": 2
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Parcel"
+              }
+            }
+          },
+          "description": "The parcel",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "a1",
+                  "parcel": {
+                    "to": {
+                      "country": "NZ"
+                    },
+                    "type": "parcel",
+                    "weight": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "The receipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Hand in a parcel",
+        "tags": [
+          "parcels"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "description": "Production",
+      "url": "https://desk.parcels.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Parcels",
+      "name": "parcels"
+    }
+  ]
+}

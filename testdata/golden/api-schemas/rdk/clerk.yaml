@@ -1,0 +1,5 @@
+kind: lambda
+name: clerk
+description: Answers at the desk, and hands parcels to the packer
+connections:
+  parcels: [{ profile: send, schemas: [parcel] }]

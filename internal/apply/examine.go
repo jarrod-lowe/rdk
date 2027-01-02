@@ -77,9 +77,9 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	if err != nil {
 		return Project{}, err
 	}
-	defs, wrong := readDocuments(store, defs)
-	defs, missing := readFetched(store, defs)
 	set, schemaDiags := schemas.Load(store)
+	defs, wrong := readDocuments(store, defs, set, connect.Error(schemaDiags) == nil)
+	defs, missing := readFetched(store, defs)
 	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {
 		return Project{}, err
 	}

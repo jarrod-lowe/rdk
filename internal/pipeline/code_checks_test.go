@@ -387,8 +387,8 @@ func TestAnInterruptStopsTheChecksAndWhatTheyStarted(t *testing.T) {
 func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 	t.Parallel()
 	newer := regexp.MustCompile(`\b(mapfile|readarray|coproc)\b|\bwait -n|\b(declare|local|typeset) -[a-zA-Z]*[An]|\$\{[a-zA-Z_]+(\^|,)|&>>|\|&|;;?&|\bEPOCH|\$BASHPID|\$\{[^}]*@[QEPAKa]\}|\bsetsid\b|\btimeout \d|\breadlink -f|\brealpath\b|\bsha256sum\b|\bgrep -P|\bxargs -r|\bsed -i`)
-	// curl's options, and the one place that has shasum for macOS beside it.
-	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "")
+	// curl's options, and the two places that have shasum for macOS beside it.
+	allowed := strings.NewReplacer("--connect-timeout", "", "command -v sha256sum", "", "have=$(sha256sum <", "", "then sha256sum; else shasum -a 256;", "")
 	files, _ := filepath.Glob("static/scripts/checks/*.sh")
 	files = append(files, "static/scripts/code-checks.sh", "static/scripts/deploy-tests.sh", "static/scripts/browser-tests.sh", "static/scripts/tests-lib.sh", "static/scripts/packages-lib.sh", "static/scripts/typescript.sh", "static/scripts/lib.sh", "static/scripts/run-hook.sh", "static/scripts/checks-lib.sh", "static/scripts/install-tool.sh", "static/scripts/keep-issue.sh", "../../scripts/update-versions.sh")
 	for _, f := range files {
@@ -397,7 +397,7 @@ func TestCodeCheckScriptsUseNothingNewerThanBash32(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if strings.HasSuffix(f, "/install-tool.sh") || strings.HasSuffix(f, "/update-versions.sh") {
+			if strings.HasSuffix(f, "/install-tool.sh") || strings.HasSuffix(f, "/checks/openapi.sh") || strings.HasSuffix(f, "/update-versions.sh") {
 				line = allowed.Replace(line)
 			}
 			if m := newer.FindString(line); m != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {

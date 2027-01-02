@@ -449,6 +449,19 @@ type DocumentReader interface {
 	WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic)
 }
 
+// SchemaUser is a DocumentReader whose document can use the schemas that have files of their own (DD-89).
+type SchemaUser interface {
+	DocumentReader
+	// WithDocumentAndSchemas is WithDocument for a project with schemas, by their paths from the root of the repository.
+	// Nothing is wrong with any of them.
+	WithDocumentAndSchemas(attrs map[string]any, raw []byte, schemas map[string][]byte) (map[string]any, []diag.Diagnostic)
+	// SchemaFiles are the paths of those that the document uses, sorted. attrs have been through the method above.
+	SchemaFiles(attrs map[string]any) []string
+	// LintCopy is the document with those schemas in it, for the code check, and a line for each of its lines that says where
+	// that is from: see openapi.Lint. Both are nil for a document that uses none.
+	LintCopy(attrs map[string]any) (document, places []byte)
+}
+
 // Fetcher is an optional capability of a Module: its definitions need copies of files that are
 // somewhere else, such as the OpenAPI document of another project's API (DD-48). rdk fetch gets
 // them, and rdk apply only reads the copies. As for a DocumentReader, the kind's other methods
