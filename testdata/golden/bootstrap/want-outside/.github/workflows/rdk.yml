@@ -143,6 +143,9 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write
+      # To read who approves production, in a private repository. A public one needs nothing for it.
+      # It also lets this job read the repository's runs, logs and artifacts, and change none.
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -312,8 +315,7 @@ jobs:
       id-token: write
       contents: read
       # The reviewer check reads the GitHub environment before any credentials
-      # are taken. GitHub does not document this permission as required for
-      # "Get an environment"; it is kept until a real run shows what is needed.
+      # are taken. In a private repository GitHub asks for this permission.
       actions: read
     strategy:
       fail-fast: false

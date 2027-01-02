@@ -26,5 +26,10 @@ func New(ctx context.Context) (*Handler, error) { return &Handler{}, nil }
 func (h *Handler) Handle(
 	ctx context.Context, in {{.In.Local}},
 ) ({{.Out.Local}}, error) {
+{{- if .Out.Schema}}
+	var out {{.Out.Local}}
+	return out, errors.New("{{.Name}}: not implemented")
+{{- else}}
 	return {{.Out.Local}}{}, errors.New("{{.Name}}: not implemented")
+{{- end}}
 }

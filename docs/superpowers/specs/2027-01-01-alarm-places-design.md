@@ -54,7 +54,7 @@ Every `alarm_topic` from before works as it did.
 ## Two choices
 
 **A repository may choose another place, and rdk shows it.** This is the rule for all shared defaults. A repository can always remove its shared
-source, so rdk cannot hold it to a place. An audit report (B48 in the backlog) can list every repository that differs.
+source, so rdk cannot hold it to a place. An audit report (DD-88) can list every repository that differs.
 
 **A policy may hold an account number,** where the topic is in a central account. It is in the shared repository and in the copies that each
 repository commits. It is no more public than `alarm_topic`, which has it in each deployment file.
@@ -85,4 +85,4 @@ that the roles stack is out of date. Neither stops a deployment.
 Tests cover the order, each error and the ARNs, in other Regions and partitions too. The golden project `shared-policies` takes its topic from a
 shared policy, with one environment that names another.
 
-**Not included:** alarms that go to different places by how urgent they are (B29), and places for anything but alarms (B48).
+**Not included:** alarms that go to different places by how urgent they are (B29), and places for anything but alarms. (A `policy/audit` has them now: DD-88.)

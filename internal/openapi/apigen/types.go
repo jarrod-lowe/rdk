@@ -1,6 +1,7 @@
 package apigen
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -30,6 +31,9 @@ type generator struct {
 	filled []*openapi.Schema // the ones with a default
 	code   map[string]string // the request and replies of a call, by its name in Go
 	routes map[string]string
+	// shared is for the package with the types of schemas that have files of their own: see Schemas. optional says that it
+	// needs the type Optional.
+	shared, optional bool
 }
 
 func newGenerator(doc *openapi.Document) *generator {
@@ -44,7 +48,7 @@ func newGenerator(doc *openapi.Document) *generator {
 }
 
 func (g *generator) problem(at openapi.Place, summary, hint string) {
-	g.problems = append(g.problems, openapi.Problem{Rule: openapi.RuleName, File: g.doc.File, Line: at.Line, Field: at.Field, Summary: summary, Hint: hint})
+	g.problems = append(g.problems, openapi.Problem{Rule: openapi.RuleName, File: cmp.Or(at.File, g.doc.File), Line: at.Line, Field: at.Field, Summary: summary, Hint: hint})
 }
 
 // reserve takes a name for a type. Two types of one name are an error, and not a name with
@@ -57,7 +61,10 @@ func (g *generator) reserve(name string, at openapi.Place) bool {
 	}
 	where := "one that rdk makes"
 	if other.Line > 0 {
-		where = fmt.Sprintf("%s, on line %d", other.Field, other.Line)
+		where = strings.TrimPrefix(fmt.Sprintf("%s, on line %d", other.Field, other.Line), ", ")
+		if other.File != "" {
+			where += " of " + other.File
+		}
 	}
 	g.problem(at, fmt.Sprintf("this becomes the type %s in Go, and so does %s", name, where), "rename one of them")
 	return false
@@ -102,8 +109,12 @@ func (g *generator) hasNil(s *openapi.Schema) bool {
 // fieldType is the Go type of a field that can be missing, null or both. A default fills
 // in for one that is missing.
 func (g *generator) fieldType(s *openapi.Schema, required bool, name string) string {
-	return g.presence(s, required || g.defaultOf(s) != "", name)
+	return g.presence(s, required || g.fillsIn(s), name)
 }
+
+// fillsIn reports whether a field of s that is missing gets a default. Package httpapi does that, and nothing does it
+// for a message, whose field is then just not there.
+func (g *generator) fillsIn(s *openapi.Schema) bool { return !g.shared && g.defaultOf(s) != "" }
 
 // bodyType is fieldType where a default does not count.
 func (g *generator) bodyType(s *openapi.Schema, required bool, name string) string {
@@ -115,6 +126,10 @@ func (g *generator) presence(s *openapi.Schema, there bool, name string) string 
 	null := g.nullable(s) && g.base(s).Type != openapi.TypeAny
 	switch {
 	case !there && null:
+		if g.shared {
+			g.optional = true
+			return optionalType + "[" + t + "]"
+		}
 		return "httpapi.Optional[" + t + "]"
 	case (!there || null) && !g.hasNil(s):
 		return "*" + t
@@ -210,6 +225,9 @@ func (g *generator) named(ref string) string {
 
 // about is the comment of a type.
 func (g *generator) about(name string, s *openapi.Schema) string {
+	if g.shared {
+		return sharedAbout(name, s)
+	}
 	out := fmt.Sprintf("// %s is %s in the API's document.\n", name, s.At.Field)
 	for _, text := range []string{s.Title, s.Description} {
 		if text != "" {
@@ -235,11 +253,11 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 			continue
 		}
 		t := g.fieldType(p.Schema, p.Required, name+field)
-		if g.base(p.Schema).Type == openapi.TypeObject && !strings.HasPrefix(t, "*") && !strings.HasPrefix(t, "httpapi.") {
+		if g.base(p.Schema).Type == openapi.TypeObject && !strings.HasPrefix(t, "*") && !strings.Contains(t, "[") {
 			g.holds[name] = append(g.holds[name], t)
 		}
 		options := ""
-		if !p.Required && g.defaultOf(p.Schema) == "" {
+		if !p.Required && !g.fillsIn(p.Schema) {
 			options = ",omitzero"
 		} else if !p.Required && s.Keywords["maxProperties"] != nil {
 			// The default is filled in after the check, and could be one field too many.
@@ -247,7 +265,7 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 		}
 		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"`", field, t, p.Name, options), p.Schema.Description)
 	}
-	g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s struct {\n%s}\n", name, fields.lines.String())
+	g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s struct {\n%s}\n", name, fields.lines.String()) + g.fillMethod(name, s)
 }
 
 func (g *generator) enumType(s *openapi.Schema, name string) {

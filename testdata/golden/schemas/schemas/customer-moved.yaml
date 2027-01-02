@@ -1,0 +1,9 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A customer has a new address
+type: object
+required: [type, customerId, to]
+properties:
+  type: { const: customer-moved }
+  customerId: { type: string }
+  to: { $ref: address.yaml }
+  from: { $ref: address.yaml } # optional, and the same type

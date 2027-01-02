@@ -42,6 +42,7 @@ type node struct {
 	parent *node
 	key    string // in the parent, if that is a mapping
 	index  int    // in the parent, if that is a list
+	file   string // of the top of a schema's own file, and empty for an OpenAPI document
 
 	text   string // of a string or a number, the latter as JSON writes it
 	truth  bool

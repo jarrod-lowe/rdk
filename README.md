@@ -84,7 +84,8 @@ is empty, make one, with a `README.md` for example, and push it.
    `jq`. It makes GitHub's environments, with who approves production. It also protects
    `main`, so that it changes only by pull requests whose checks passed, and switches on
    GitHub's security features. For these two it shows what it will change, and asks; with
-   `--yes` it goes on without asking.
+   `--yes` it goes on without asking. Until then, the pull request warns that production
+   will be refused, if you have a production environment with `reviewers`.
 8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
    [when someone approves](#approve-production).
 
@@ -1586,7 +1587,7 @@ senders:
   - rule: { default: mail-arrived-test, prod: mail-arrived }
 ```
 
-- **The queue connects to its function,** `indexer` here. `message` is the Go type of a message, and the other settings of the connection say how
+- **The queue connects to its function,** `indexer` here. `message` is the Go type of a message (or name [a schema](#describe-data-once-with-a-schema)), and the other settings of the connection say how
   the function gets them. You can leave those out.
 - **A function can have several queues,** but not a queue and an API. A queue has one function. The function's own definition has no `input` or `output`.
 - **`senders` names what may send from outside the project:** a rule of EventBridge's (`rule`, and `bus` if it is not the default
@@ -1741,8 +1742,8 @@ connections:
 The queue is the one [above](#give-a-function-work-that-can-wait), and its function gets the message as any other.
 
 - **It connects to queues, functions and [step functions](#run-a-job-in-steps),** one or more. Each is started separately.
-- **`message` is what the queue or the step function gets,** as JSON. rdk cannot check that it fits the Go type of the queue's messages. One that does not fit is
-  set aside with an alarm, and is not lost. `${due_at}` becomes the time at which the run was due, in UTC, such as `2027-01-01T14:30:00Z`.
+- **`message` is what the queue or the step function gets,** as JSON. rdk cannot check that it fits the Go type of the queue's messages, but it does compare it with
+  [a schema](#describe-data-once-with-a-schema). One that does not fit is set aside with an alarm, and is not lost. `${due_at}` becomes the time at which the run was due, in UTC, such as `2027-01-01T14:30:00Z`.
 - **A start can be up to a minute late.** In rare cases one comes twice, or while the last run still goes on, so your code has to bear that.
 
 ### Say when
@@ -1856,7 +1857,7 @@ States:
     Type: Succeed
 ```
 
-- **`x-rdk-function` is the function that a step calls,** and `x-rdk-input` and `x-rdk-output` are your Go types for what it gets and gives. The definition
+- **`x-rdk-function` is the function that a step calls,** and `x-rdk-input` and `x-rdk-output` are your Go types for what it gets and gives, or you name [schemas](#say-where-a-schema-is-used). The definition
   connects to each such function. rdk fills in the rest for AWS, and never changes your file.
 - **`Arguments` is what the function gets,** and without it that is the step's whole input. `Output` can change what the next step gets, with
   `$states.result.Payload` for what the function gave.
@@ -2185,7 +2186,7 @@ func (h *Handler) Notes(ctx context.Context, l live.Listener[channels.NotesChann
 
 ### Send a message
 
-You write what a message has. In `handlers/live/`, this is `notes_changed_type.go`:
+You write what a message has, or name [a schema](#say-where-a-schema-is-used) for it. In `handlers/live/`, this is `notes_changed_type.go`:
 
 ```go
 package live
@@ -2327,6 +2328,7 @@ When the total of such an order goes from 80 to 250, the bus gets this, and noth
 | `filter` | Every row | Simple tests. AWS does them, and what they drop costs nothing |
 | `refine` | No more tests | Closer tests, on the changes that `filter` lets through. A small function of rdk's, the relay, does them |
 | `reshape` | Required | What the event looks like |
+| `schemas` | None | The [schema](#describe-data-once-with-a-schema) of the event, in a list |
 | `retry_policy` | The default policy's | How long to keep trying to reach the bus |
 | `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the events of a table share one |
 
@@ -2525,6 +2527,117 @@ The deploy role can delete a bus only when its definition allows it:
 2. Remove the definition, and deploy again. All the events that it keeps go with it.
 
 Without the first step the deployment fails, and the bus stays. A new name for a bus takes the same two steps. The plan in the pull request warns of each.
+
+## Describe data once, with a schema
+
+What goes from one thing to another can have a description in one place: a schema, in a file of its own in `schemas/`. rdk makes a Go type from it, which both sides use, and `rdk apply` checks that they name the same one.
+You don't need schemas: a Go type of your own, as in `message: { type: IndexJob }`, works as well.
+
+**rdk does not check messages against their schema.** A limit such as `maxLength`, `minimum` or `pattern` only tells people what to expect. Nothing stops a message that breaks it, and nothing refuses one that lacks a required field, whether it
+is in a queue, in a step or in live updates. (For [the calls of an API](#give-functions-an-api), rdk does check each request, against the API's own document.) So let your code check what it can't trust.
+
+This is `schemas/order-to-review.yaml`:
+
+```yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An order that a person should look at
+type: object
+required: [type, orderId]
+properties:
+  type:
+    const: order-needs-review
+  orderId:
+    type: string
+  note: { type: string } # optional
+  delivery: # optional too
+    $ref: address.yaml
+```
+
+And this is `schemas/address.yaml`, which other schemas can use as well:
+
+```yaml
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Where something is delivered
+type: object
+required: [country]
+properties:
+  country: { type: string }
+  city: { type: string }
+```
+
+- **The format is JSON Schema 2020-12,** in YAML or JSON. rdk takes what it takes in the document of an API, and refuses the rest with a hint. `$schema` is optional, and lets your editor help.
+- **The file's name is the schema's name,** in small letters, digits and dashes. Each needs a `description`.
+- **`$ref` names another file in `schemas/`,** or a place in the same file, such as `#/$defs/line`. `$id` is refused, as it changes what a `$ref` means.
+- **Everything in `schemas/` is a schema.** rdk warns of other files and of directories there, and passes over them.
+
+### Say where a schema is used
+
+| Where | What you write |
+| --- | --- |
+| A queue's connection to its function | `schemas: [index-job]`, in place of `message` |
+| A connection of a function, or of Terraform of your own, that sends to a queue | `schemas: [index-job]` |
+| A schedule's connection to a queue | `schemas: [daily-sweep]`, beside `message` |
+| An event of a table | `schemas: [order-to-review]`, beside `reshape` |
+| A channel of live updates | `message: { schema: changes }` |
+| A function that only Terraform of your own calls | `input: { schema: note }` and `output: { schema: answer }` |
+| A step of a step function | `x-rdk-input-schema: erase-job` and `x-rdk-output-schema: erased`, in place of `x-rdk-input` and `x-rdk-output` |
+
+On a connection it is always a list. A schedule's and a table's event have exactly one.
+
+- **What sends has to name a schema that the queue's function takes.** Otherwise `rdk apply` names both. This also holds for an event that reaches the queue over a bus, where the queue's connection to the bus doesn't name the schema again.
+- **If only one side names a schema, nothing is compared,** and nothing warns you.
+- **What `rdk apply` can't see, it can't compare:** what the code of a function sends, what Terraform of your own sends, and what comes from another project or account.
+
+`rdk apply` also compares the data that a definition itself has:
+
+| Data | What is compared |
+| --- | --- |
+| The `message` of a schedule | All of it, limits too, with a made-up time in place of `${due_at}` |
+| The `reshape` of a table's event | The names of the fields, the required ones, and every value that is written out |
+
+**For a value from a row, such as `${new.orderId}`, rdk knows neither its type nor whether the row has it.** So an event can still lack a required field, or have a number where the schema has a text.
+
+### Use its type in Go
+
+`order-to-review` becomes `schemas.OrderToReview`, in the package `rdk-managed/schemas`:
+
+```go
+func (h *Handler) Reviews(ctx context.Context, m queue.Message[schemas.OrderToReview]) error
+```
+
+- **An optional field is a pointer,** and `nil` means that it isn't there. From Go 1.26, `new("Nelson")` makes one. An optional list is `nil` by itself. An optional field that can also be `null` has the type `schemas.Optional`. A schema that a connection, an input or an output names can't itself be `null` as a whole.
+- **Each `rdk apply` writes the types again,** so don't edit them. After a change to a schema, code that no longer fits it doesn't compile.
+- **To move from a type of your own,** name the schema in the definition, and change the type in your handler yourself. Then delete the old one.
+
+Each schema has a function too, which takes the struct and fills in its fixed values, those with `const`:
+
+```go
+order, err := schemas.NewOrderToReview(schemas.OrderToReview{
+	OrderId:  id,
+	Delivery: &schemas.Address{Country: "NZ"},
+})
+```
+
+- **Call it before you send to a queue.** For live updates and the result of a step, rdk's own code calls it.
+- **It returns an error if a fixed value has another value already.** It changes a copy, and adds no optional object that isn't there. It checks nothing else.
+- **A `const` that is `false` or 0 can't be told from one that is not set.** So `false` in a field that is always `true` becomes `true`, with no error. Use a text if that matters.
+- **A `default` is not filled in.**
+
+**In a schedule's `message` and a table's `reshape`, rdk fills in the required fixed values too.** So the event above needs only `orderId`, and has `type` all the same. You can write `type` there yourself, if it is the same.
+
+### Several schemas on one queue
+
+A queue's connection to its function can name several schemas. The function then has a method for each. This queue `work` gives its function the methods `WorkIndexJob` and `WorkRemoveJob`:
+
+```yaml
+connections:
+  indexer:
+    - schemas: [index-job, remove-job]
+```
+
+- **The schemas need a field that all of them require, with a different `const` in each,** such as `type`. It can be a text, a whole number, or `true` and `false`. rdk finds it by itself, and `rdk apply` refuses schemas that have none.
+- **A message that is of none of them fails,** as one that isn't JSON does. It is tried again, and then set aside.
+- **With one schema, the method has the queue's name only.** So a second schema gives the first one's method another name. `rdk apply` makes the new files, and you move your code there.
 
 ## Let people log in
 
@@ -4221,7 +4334,109 @@ from, the connections, permissions, environments and documents, and the list abo
 rdk audit --log-format=jsonl | jq '.audit_report.definitions[] | {name, differs: [.settings[] | select(.differs)]}'
 ```
 
-No secret's value and no code is in it. It does have your account numbers and a list of weak points, so take care who gets it. Nothing is sent anywhere.
+No secret's value and no code is in it. It does have your account numbers and a list of weak points, so take care who gets it. The command sends nothing. The pipeline can, if you ask it to, as below.
+
+### Let a system of yours refuse a deployment
+
+The pipeline can send the full report to an address of your organisation's. The system there, a receiver, decides what matters, and can refuse a
+deployment before anything changes. rdk makes no receiver: [Write a receiver](#write-a-receiver) says what one has to do. This is `rdk/audit.yaml`, here or in a
+[shared policy repository](#share-policies-between-repositories):
+
+```yaml
+kind: policy/audit
+name: audit
+description: Where our audit reports go
+places:
+  compliance:
+    address: { default: "https://audit.example.com/rdk" }
+defaults:
+  place: { default: compliance }
+wait_seconds: { default: 120 }
+when_unanswered: { default: continue, prod: stop }
+```
+
+- **`address` is an `https://` address,** in small letters, with no user, `?` or `#`.
+- **`wait_seconds` is how long the pipeline waits for a decision,** with every try counted: 10 to 900. The job runs all that time, for each environment.
+- **`when_unanswered` is `stop` or `continue`.** It counts when no decision comes, as when the receiver is down. With `continue` there is only a warning.
+- **The last two can be left out.** The values above are rdk's own defaults.
+- **A policy of the repository's own comes before a shared one,** for each setting and type of environment by itself. `rdk explain audit`, with the name of the policy
+  or of the `external-policies`, says what holds and which file says so.
+- **Without a place, nothing is sent.** An environment whose type has no place is not asked about.
+
+| When it asks | If the receiver refuses |
+| --- | --- |
+| On a pull request, in the plan job of each environment | The plan is still shown, and the job fails |
+| Before a deployment, for production after the approval, and before the job has AWS credentials | The deployment stops, and nothing has changed |
+| After the deployment, to say that it succeeded, failed or was cancelled | It can't. The pipeline only warns if the report does not arrive |
+
+The receiver's messages are on the run, and all of them are in its summary. In a public repository, so are they.
+
+- **Pull requests from forks and from Dependabot are not asked about,** as they have no plan job. Their deployment is.
+- **This needs a released version of rdk.** A development build makes no report, which counts as no answer.
+- **With `stop`, a receiver that is down holds up production.** The way out is to change the policy, through a pull request.
+- **It doesn't stop somebody determined.** Whoever can merge can also take out the policy, so the receiver has to notice a project that is silent. `rdk audit`
+  lists `when_unanswered: continue` for production, and a place that is not the shared one.
+
+### Write a receiver
+
+It is a web service with two sorts of request, both with GitHub's token in `Authorization: Bearer …`:
+
+```text
+POST /rdk                     the report, as JSON
+  202 Accepted
+  Location: /rdk/results/8f2c
+  Retry-After: 10
+
+GET /rdk/results/8f2c         after 10 seconds
+  202 Accepted                still deciding
+  Retry-After: 60
+
+GET /rdk/results/8f2c         after 60 more seconds
+  200 OK                      go
+  or 403 Forbidden            stop
+```
+
+1. **Check the token first, on every request.** It is a JWT, and a new one each time.
+   - Its signature (RS256), with [GitHub's keys](https://token.actions.githubusercontent.com/.well-known/jwks), and that it has not expired.
+   - Its issuer, `iss`: `https://token.actions.githubusercontent.com`.
+   - Its audience, `aud`: the `address` in the policy, exactly as it is there. So a token that was made for something else is no good.
+   - Its `repository_id`, which never changes, is who is asking. Take the repository from there, and never from the report. Check that it is one of yours.
+2. **Answer `202` to a report,** with the address of the result in `Location`. It may be relative, and has to be on the same scheme, host and port. A decision
+   here counts for nothing, so a `403` is only an error.
+3. **The same report can come twice,** if an answer got lost. It then has the same `report.id`, so answer with the same `Location`.
+4. **Give the result only to the repository that submitted the report,** by `repository_id` again.
+5. **After a deployment** (`report.moment` is `after_deployment`), `deployment.result` is `succeeded`, `failed` or `cancelled`. A `202` is all that rdk needs.
+
+`Retry-After` is how many seconds to wait, and it can differ each time. rdk doesn't read the form with a date. Without it, rdk asks after 2, 5 and 10 seconds, and then every
+20. If it is longer than what is left of `wait_seconds`, rdk gives up at once. Each request gets 30 seconds.
+
+A `200` and a `403` have the same body, of at most 1 MiB:
+
+```json
+{
+  "audit_format": 1,
+  "report": { "id": "…" },
+  "reference": "AUD-1234",
+  "messages": [
+    { "level": "error", "text": "Production tables need deletion protection", "resource": "orders", "file": "rdk/orders.yaml" },
+    { "level": "warning", "text": "From March, logs must be kept for 90 days" },
+    { "level": "notice", "text": "The last review of this project was in May" }
+  ]
+}
+```
+
+- **`audit_format` and `report.id` have to be there, or it is no decision.** Best copy the whole `report` of the request. So a web page or the `403` of a firewall is never taken for one.
+- **The status decides, and never a level.** An `error` with a `200` goes on, and a `403` without messages stops.
+- **The rest is optional.** `reference` is your own name for the result, which people can quote. With a `file` of the repository, GitHub shows the message there.
+- **rdk shows plain text only:** one line of up to 1,000 characters for each message, and 50 messages, the errors first. It says how many it left out.
+
+Of other answers, rdk tries again after a `408`, `425`, `429` or `5xx`, and if there is no answer. All others count as unanswered at once, and it never follows a redirect.
+
+**Only a report of a deployment is a record.** A pull request can change its own pipeline, and with it what it sends, so its report is only a question. The token can't be changed: one
+for a deployment has `event_name` `push` and `ref` `refs/heads/main`. Refuse a report that says `before_deployment` or `after_deployment` with another token.
+
+**Keep the reports safe,** and let few people read them: they list weak points, account numbers and who approved. The report says where the code is (`source`), and
+the receiver needs a login of its own to read a private repository.
 
 ## Approve production
 
@@ -4234,6 +4449,29 @@ An environment of type `prod` waits for one of the `reviewers` in your deploymen
 
 GitHub knows only the account: any person or program that acts with a reviewer's account, an
 AI agent included, can approve.
+
+GitHub has its own list of reviewers, which `rdk-managed/bootstrap/github.sh` sets from the deployment file. The pipeline
+refuses to deploy to production if the file lists reviewers and GitHub has none. So each pull request looks first, and its
+comment says at the top:
+
+- **if production will be refused,** because GitHub has no such environment or no reviewers for it
+- **if GitHub has other people than the file,** and who they are
+- **if it could not look.** That is always a warning.
+
+An administrator of the repository runs `github.sh` from the pull request's branch, and then you run its plan again. The first
+two are warnings, and you can merge. To have them fail the pull request, say so in a policy, such as `rdk/pull-requests.yaml`:
+
+```yaml
+kind: policy/pull-request
+name: pull-requests
+description: No merge while production has no reviewers
+missing_reviewers: { prod: fail }
+different_reviewers: { prod: warn }
+```
+
+If [`main` is protected](#start-a-project), a pull request that fails for this can't be merged, even if its change is only for
+`dev`, until an administrator has corrected GitHub and the plan has run again. Pull requests from forks and Dependabot have no
+plan, and so nothing looks. Whatever the policy says, the pipeline still refuses to deploy to production without the reviewers.
 
 ## If a deployment fails
 

@@ -395,6 +395,9 @@ func settingText(v any) string {
 		if v.AWS != "" {
 			return "{ aws: " + v.AWS + " }"
 		}
+		if v.Schema != "" {
+			return "{ schema: " + v.Schema + " }"
+		}
 		return "{ type: " + v.Type + " }"
 	}
 	j, err := json.Marshal(v) // sorted map keys, so deterministic
@@ -730,6 +733,20 @@ func entryText(s settings.Source) string {
 	return out
 }
 
+// sourceText is who gives a value.
+func sourceText(s settings.Source) string {
+	file := codeSpan(s.Path("rdk"))
+	switch {
+	case s.Entry != "":
+		return entryText(s)
+	case s.Key != "":
+		return "a default, from " + file
+	case s.File != "":
+		return "from " + file
+	}
+	return "rdk's default"
+}
+
 // policyText is one setting in each environment, with its source once if all have the
 // same one.
 func policyText(s settings.Setting, envs []naming.Environment) string {
@@ -741,17 +758,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 			continue
 		}
 		values = append(values, fmt.Sprintf("%s in %s", schema.ValueText(v.Value), codeSpan(e.Name)))
-		file := codeSpan(v.Source.Path("rdk"))
-		source := "rdk's default"
-		switch {
-		case v.Source.Entry != "":
-			source = entryText(v.Source)
-		case v.Source.Key != "":
-			source = "a default, from " + file
-		case v.Source.File != "":
-			source = "from " + file
-		}
-		sources = append(sources, source)
+		sources = append(sources, sourceText(v.Source))
 	}
 	if slices.ContainsFunc(sources, func(source string) bool { return source != sources[0] }) {
 		for i := range values {
@@ -1002,7 +1009,9 @@ func githubSection(envs []naming.Environment) string {
 	b.WriteString("contradicts, and names any reviewer GitHub does not know.\n\n")
 	b.WriteString("Without it, GitHub creates an unprotected environment the first time a job\n")
 	b.WriteString("names one, and the pipeline's production check refuses to apply when the\n")
-	b.WriteString("deployment file lists reviewers and GitHub's environment has none.\n\n")
+	b.WriteString("deployment file lists reviewers and GitHub's environment has none. The plan of a pull\n")
+	b.WriteString("request says so before the merge, and also if GitHub's reviewers are other people than\n")
+	b.WriteString("the deployment file lists. A `policy/pull-request` can have it fail for that.\n\n")
 	b.WriteString("On a private repository GitHub offers required reviewers only on its\n")
 	b.WriteString("Enterprise plan (Free, Pro and Team: public repositories only). The script\n")
 	b.WriteString("says what it probably is, if GitHub refuses: make the repository\n")

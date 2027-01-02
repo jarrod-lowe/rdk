@@ -5,8 +5,12 @@ package steps
 
 import (
 	"context"
-
+{{if .Own}}
 	userhandler "{{.Handler}}"
+{{- end}}
+{{- with .Schemas}}
+	"{{.}}"
+{{- end}}
 	"{{.Runtime}}"
 )
 
@@ -16,7 +20,7 @@ type Calls interface {
 {{- range .Machines}}
 {{- range .Steps}}
 	// {{.Method}} does the step {{.Quoted}} of the step function {{.StepFunction}}.
-	{{.Method}}(ctx context.Context, input userhandler.{{.Input}}{{if .Waits}}, token step.Token) error{{else}}) (userhandler.{{.Output}}, error){{end}}
+	{{.Method}}(ctx context.Context, input {{.Input.Go "userhandler"}}{{if .Waits}}, token step.Token) error{{else}}) ({{.Output.Go "userhandler"}}, error){{end}}
 {{- end}}
 {{- end}}
 }
@@ -27,9 +31,22 @@ func New(calls Calls) (*step.Dispatcher, error) {
 	{{- range .Machines}}
 		"{{.Name}}": {
 		{{- range .Steps}}
-			{{.Quoted}}: step.{{if .Waits}}Waiting{{else}}To{{end}}(calls.{{.Method}}),
+			{{.Quoted}}: step.{{if .Waits}}Waiting(calls.{{.Method}}){{else if .Output.Schema}}To(filled(calls.{{.Method}}, {{.Output.New}})){{else}}To(calls.{{.Method}}){{end}},
 		{{- end}}
 		},
 	{{- end}}
 	})
 }
+{{- if .Fills}}
+
+// filled is a method whose result gets the fixed values of its schema.
+func filled[In, Out any](method func(context.Context, In) (Out, error), fill func(Out) (Out, error)) func(context.Context, In) (Out, error) {
+	return func(ctx context.Context, input In) (Out, error) {
+		out, err := method(ctx, input)
+		if err != nil {
+			return out, err
+		}
+		return fill(out)
+	}
+}
+{{- end}}

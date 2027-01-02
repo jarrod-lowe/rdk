@@ -1,0 +1,10 @@
+# Only a module of the user's own calls it, so it says itself what it takes and returns.
+kind: lambda
+name: note-keeper
+description: Keeps notes, and has their emails indexed
+input: { schema: note }
+output: { schema: answer }
+connections:
+  work: [{ profile: send, schemas: [index-job, remove-job] }]
+  live: [{ profile: send }]
+  close-account: [{ profile: answer }]

@@ -1,0 +1,122 @@
+package use
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"example.com/app/schemas"
+)
+
+func TestNewFillsInEveryLevel(t *testing.T) {
+	inner := schemas.Thing{}
+	given := schemas.Thing{
+		Maybe:  &inner,
+		Change: schemas.Some(schemas.Part{Inner: &inner}),
+		Note:   schemas.Null[string](),
+		Parts:  schemas.Parts{{}, {Name: new("b")}},
+		Grid:   [][]schemas.Part{{{}}, nil},
+		Spare:  []*schemas.Part{nil, {}},
+		ByName: map[string]schemas.Part{"a": {}},
+		Tags:   []schemas.ThingTagsItem{"", "tag"},
+		Other:  new(schemas.Kind),
+	}
+	before, _ := json.Marshal(given)
+	got, err := schemas.NewThing(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := json.Marshal(given); string(after) != string(before) {
+		t.Errorf("New changed the caller's own:\n%s\n%s", before, after)
+	}
+	part := schemas.Part{Sort: schemas.PartSortPart}
+	filled := schemas.Thing{Kind: schemas.KindThing, Version: 2, Yes: true}
+	of := part
+	of.Inner = &filled
+	want := schemas.Thing{
+		Kind: "thing", Version: 2, Yes: true, Other: new(schemas.KindThing), Maybe: &filled, Change: schemas.Some(of), Note: schemas.Null[string](),
+		Parts: schemas.Parts{part, {Sort: "part", Name: new("b")}}, Grid: [][]schemas.Part{{part}, nil}, Spare: []*schemas.Part{nil, &part},
+		ByName: map[string]schemas.Part{"a": part}, Tags: []schemas.ThingTagsItem{"tag", "tag"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		a, _ := json.Marshal(got)
+		b, _ := json.Marshal(want)
+		t.Errorf("got  %s\nwant %s", a, b)
+	}
+	text, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back schemas.Thing
+	if err := json.Unmarshal(text, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, got) {
+		t.Errorf("the way through JSON changed it: %s", text)
+	}
+}
+
+func TestNewAddsNothing(t *testing.T) {
+	got, err := schemas.NewThing(schemas.Thing{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (schemas.Thing{Kind: "thing", Version: 2, Yes: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	text, _ := json.Marshal(got)
+	if want := `{"kind":"thing","version":2,"yes":true,"maybe":null,"parts":null}`; string(text) != want {
+		t.Errorf("got %s", text)
+	}
+}
+
+func TestNewRefusesAnotherValue(t *testing.T) {
+	for want, given := range map[string]schemas.Thing{
+		"Thing.kind ":              {Kind: "secret"},
+		"Thing.version ":           {Version: 77},
+		"Thing.other ":             {Other: new(schemas.Kind("secret"))},
+		"Thing.maybe.kind ":        {Maybe: &schemas.Thing{Kind: "secret"}},
+		"Thing.change.sort ":       {Change: schemas.Some(schemas.Part{Sort: "secret"})},
+		"Thing.parts[1].sort ":     {Parts: schemas.Parts{{}, {Sort: "secret"}}},
+		"Thing.grid[0][1].sort ":   {Grid: [][]schemas.Part{{{}, {Sort: "secret"}}}},
+		"Thing.spare[0].sort ":     {Spare: []*schemas.Part{{Sort: "secret"}}},
+		"Thing.by-name[a name].so": {ByName: map[string]schemas.Part{"secret": {Sort: "secret"}}},
+		"Thing.tags[0] ":           {Tags: []schemas.ThingTagsItem{"secret"}},
+	} {
+		_, err := schemas.NewThing(given)
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("want an error for %q, got %v", want, err)
+		} else if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "77") {
+			t.Errorf("the error has what was given: %v", err)
+		}
+	}
+}
+
+func TestOtherForms(t *testing.T) {
+	if k, err := schemas.NewKind(""); k != schemas.KindThing || err != nil {
+		t.Error(k, err)
+	}
+	if y, err := schemas.NewYes(false); !bool(y) || err != nil {
+		t.Error(y, err)
+	}
+	if a, err := schemas.NewAnother(schemas.Another{}); a.Sort != "part" || err != nil {
+		t.Error(a, err)
+	}
+	given := schemas.Parts{{}}
+	if p, err := schemas.NewParts(given); p[0].Sort != "part" || given[0].Sort != "" || err != nil {
+		t.Error(p, given, err)
+	}
+	if _, err := schemas.NewPlain(schemas.Plain{Zero: 1}); err == nil {
+		t.Error("another value than 0 is no error")
+	}
+	if _, err := schemas.NewPlain(schemas.Plain{Empty: "a"}); err == nil {
+		t.Error("another value than the empty text is no error")
+	}
+	if p, err := schemas.NewPlain(schemas.Plain{No: new(false)}); err != nil || *p.No {
+		t.Error(p, err)
+	}
+	if _, err := schemas.NewPlain(schemas.Plain{No: new(true)}); err == nil {
+		t.Error("true is no error where false is fixed")
+	}
+}

@@ -1,0 +1,567 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "ask-owner": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Asks the owner of an account",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"ask-owner\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"ask-owner\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"ask-owner\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"ask-owner\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/ask-owner.zip"
+    },
+    "close-account": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "AskOwner",
+        "States": {
+          "AskOwner": {
+            "Arguments": {
+              "FunctionName": "${module.ask-owner.arn_by_name}",
+              "Payload": {
+                "input": "{% $states.input %}",
+                "method": "AskOwner",
+                "step": "AskOwner",
+                "step_function": "close-account",
+                "token": "{% $states.context.Task.Token %}"
+              }
+            },
+            "Assign": {
+              "job": "{% $states.input %}"
+            },
+            "Next": "Decide",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke.waitForTaskToken",
+            "Retry": "@rdk-retry@waiting:ask-owner@",
+            "TimeoutSeconds": 1209600,
+            "Type": "Task"
+          },
+          "Decide": {
+            "Choices": [
+              {
+                "Condition": "{% $states.input = 'yes' %}",
+                "Next": "EraseFiles"
+              }
+            ],
+            "Default": "Kept",
+            "Type": "Choice"
+          },
+          "EraseFiles": {
+            "Arguments": {
+              "FunctionName": "${module.erase.arn_by_name}",
+              "Payload": {
+                "input": "{% $job %}",
+                "method": "EraseFiles",
+                "step": "EraseFiles",
+                "step_function": "close-account"
+              }
+            },
+            "Next": "EraseLogin",
+            "Output": "{% $states.result.Payload %}",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+            "Retry": "@rdk-retry@erase@",
+            "Type": "Task"
+          },
+          "EraseLogin": {
+            "Arguments": {
+              "FunctionName": "${module.erase.arn_by_name}",
+              "Payload": {
+                "input": "{% $states.input %}",
+                "method": "EraseLogin",
+                "step": "EraseLogin",
+                "step_function": "close-account"
+              }
+            },
+            "End": true,
+            "Output": "{% $states.result.Payload %}",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+            "Retry": "@rdk-retry@erase@",
+            "Type": "Task"
+          },
+          "Kept": {
+            "Type": "Succeed"
+          }
+        }
+      },
+      "description": "Erases an account when its owner says so",
+      "failed_alarm_name": "${replace(replace(var.names[\"close-account\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "ask-owner": "${module.ask-owner.function_arn}",
+        "erase": "${module.erase.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"close-account\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"close-account\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"close-account\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "standard"
+    },
+    "erase": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Erases parts of an account",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"erase\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"erase\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"erase\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"erase\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/erase.zip"
+    },
+    "events": {
+      "description": "What happens in the shop",
+      "name": "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus"
+    },
+    "files": {
+      "account_local": true,
+      "description": "The emails",
+      "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "importer": {
+      "note_keeper": {
+        "function_arn": "${module.rdk_invoke_importer_note-keeper.function_arn}",
+        "function_name": "${module.note-keeper.function_name}"
+      },
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"importer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"importer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/importer",
+      "work": {
+        "policy_statements": [
+          {
+            "actions": [
+              "sqs:SendMessage"
+            ],
+            "effect": "Allow",
+            "resources": [
+              "${module.work.arn}"
+            ]
+          }
+        ],
+        "queue_url": "${module.work.url}"
+      }
+    },
+    "indexer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "work": "${module.work.for_function}"
+      },
+      "connection_values": {
+        "FILES_BUCKET_ARN": "${module.files.arn}",
+        "FILES_BUCKET_NAME": "${module.files.name}"
+      },
+      "description": "Indexes emails",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"indexer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"indexer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"indexer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"indexer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/indexer.zip"
+    },
+    "live": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Tells open pages what changed",
+      "errors_alarm_name": "${replace(replace(var.names[\"live\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arn": "${module.may-listen.function_arn}",
+      "issuer": "${module.people.issuer}",
+      "name": "${replace(replace(var.names[\"live\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pool_id": "${module.people.pool_id}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"live\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "scope": "${module.people.scopes[\"api\"]}",
+      "source": "./modules/live-updates"
+    },
+    "may-listen": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "live": "${module.live.for_function}"
+      },
+      "description": "Decides who may listen",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"may-listen\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"may-listen\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"may-listen\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"may-listen\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/may-listen.zip"
+    },
+    "nightly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Starts each day's sweep",
+      "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "expression": "cron(30 3 * * ? *)",
+      "function_arns": {},
+      "inputs": {
+        "sweeps": "{\"due\":\"\u003caws.scheduler.scheduled-time\u003e\",\"keep\":{\"number\":90,\"unit\":\"days\"},\"task\":\"daily-sweep\"}"
+      },
+      "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "queue_arns": {
+        "sweeps": "${module.sweeps.arn}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"nightly\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule_names": {
+        "sweeps": "${replace(replace(var.names[\"nightly\"][\"schedule_names/sweeps\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "source": "./modules/schedule",
+      "time_zone": "Pacific/Auckland"
+    },
+    "note-keeper": {
+      "access_policies": {
+        "live": "${module.live.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "LIVE_CHANNELS": "${module.live.channels}",
+        "LIVE_HOST": "${module.live.host}",
+        "LIVE_URL": "${module.live.url}",
+        "WORK_QUEUE_URL": "${module.work.url}"
+      },
+      "description": "Keeps notes, and has their emails indexed",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"note-keeper\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"note-keeper\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"note-keeper\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "states:SendTaskFailure",
+            "states:SendTaskHeartbeat",
+            "states:SendTaskSuccess"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        },
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.work.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"note-keeper\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/note-keeper.zip"
+    },
+    "orders": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "buses": {
+        "events": "${module.events.arn}"
+      },
+      "description": "Orders, and the customers who place them",
+      "expiry": "ttl",
+      "listeners": {
+        "events": "${module.rdk_subscribe_shop_events_0.arn}"
+      },
+      "name": "${replace(replace(var.names[\"orders\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "relay": {
+        "events": [
+          "events/customer-moved",
+          "events/order-needs-review",
+          "events/order-placed"
+        ],
+        "filters": [
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"discountCode\":{\"$or\":[{\"S\":[{\"exists\":true}]},{\"N\":[{\"exists\":true}]},{\"BOOL\":[{\"exists\":true}]}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]}}}}",
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"orderId\":{\"$or\":[{\"S\":[{\"exists\":true}]},{\"N\":[{\"exists\":true}]},{\"BOOL\":[{\"exists\":true}]}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":false}]}}}}",
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]}}}}"
+        ],
+        "zip_path": "${path.module}/../../.rdk/build/orders.zip"
+      },
+      "relay_names": {
+        "behind_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/behind_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "errors_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/errors_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "function": "${replace(replace(var.names[\"orders\"][\"relay_names/function\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "log_group": "${replace(replace(var.names[\"orders\"][\"relay_names/log_group\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"orders\"][\"relay_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent": "${replace(replace(var.names[\"orders\"][\"relay_names/unsent\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/unsent_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting": "${replace(replace(var.names[\"orders\"][\"relay_names/waiting\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting_alarm": "${replace(replace(var.names[\"orders\"][\"relay_names/waiting_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://mail.example.com/"
+          ],
+          "return_to": [
+            "https://mail.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who reads their mail here",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read your own mail"
+      },
+      "source": "./modules/user-pool"
+    },
+    "rdk_invoke_importer_note-keeper": {
+      "consumer": "importer",
+      "function_arn": "${module.note-keeper.function_arn}",
+      "service": "events.amazonaws.com",
+      "source": "./modules/invoke-permission",
+      "source_arn": "${module.importer.rule_arn}"
+    },
+    "rdk_subscribe_review_events_0": {
+      "source": "./modules/queue/subscriber",
+      "subscription": "${module.review.subscriptions[\"events/0\"]}"
+    },
+    "rdk_subscribe_shop_events_0": {
+      "after": "${module.rdk_subscribe_review_events_0.arn}",
+      "source": "./modules/queue/subscriber",
+      "subscription": "${module.shop.subscriptions[\"events/0\"]}"
+    },
+    "returns": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Parcels that came back",
+      "function_arn": "${module.warehouse.function_arn}",
+      "function_role_name": "${module.warehouse.role_name}",
+      "function_timeout_seconds": "${module.warehouse.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"returns\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"returns\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"returns\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"returns\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"returns\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "review": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Orders that wait for a person",
+      "event_names": {
+        "events/0": "${replace(replace(var.names[\"review\"][\"event_names/events/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"review\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"review\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"review\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"review\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "events": {
+        "events/0": {
+          "bus": "${module.events.arn}",
+          "names": "{\"event\":[\"order-needs-review\"]}"
+        }
+      },
+      "function_arn": "${module.warehouse.function_arn}",
+      "function_role_name": "${module.warehouse.role_name}",
+      "function_timeout_seconds": "${module.warehouse.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"review\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"review\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"review\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"review\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "subscribers": {
+        "events/0": "${module.rdk_subscribe_review_events_0.arn}"
+      },
+      "waiting_alarm_name": "${replace(replace(var.names[\"review\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "shop": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "What the warehouse has to know",
+      "event_names": {
+        "events/0": "${replace(replace(var.names[\"shop\"][\"event_names/events/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"shop\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"shop\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"shop\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"shop\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "events": {
+        "events/0": {
+          "bus": "${module.events.arn}",
+          "names": "{\"event\":[\"customer-moved\",\"order-placed\"]}"
+        }
+      },
+      "function_arn": "${module.warehouse.function_arn}",
+      "function_role_name": "${module.warehouse.role_name}",
+      "function_timeout_seconds": "${module.warehouse.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"shop\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"shop\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"shop\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"shop\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "subscribers": {
+        "events/0": "${module.rdk_subscribe_shop_events_0.arn}"
+      },
+      "waiting_alarm_name": "${replace(replace(var.names[\"shop\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "sweeper": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "sweeps": "${module.sweeps.for_function}"
+      },
+      "description": "Takes out of the index what is too old",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"sweeper\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"sweeper\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"sweeper\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"sweeper\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/sweeper.zip"
+    },
+    "sweeps": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Each day's sweep",
+      "function_arn": "${module.sweeper.function_arn}",
+      "function_role_name": "${module.sweeper.role_name}",
+      "function_timeout_seconds": "${module.sweeper.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"sweeps\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"sweeps\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"sweeps\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"sweeps\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"sweeps\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "warehouse": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "returns": "${module.returns.for_function}",
+        "review": "${module.review.for_function}",
+        "shop": "${module.shop.for_function}"
+      },
+      "description": "Tells the warehouse what happened",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"warehouse\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"warehouse\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"warehouse\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"warehouse\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/warehouse.zip"
+    },
+    "work": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Emails to index, and to take out of the index",
+      "function_arn": "${module.indexer.function_arn}",
+      "function_role_name": "${module.indexer.role_name}",
+      "function_timeout_seconds": "${module.indexer.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"work\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"work\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"work\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"work\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"work\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "importer_rule_arn": {
+      "description": "What calls the function",
+      "value": "${module.importer.rule_arn}"
+    }
+  }
+}

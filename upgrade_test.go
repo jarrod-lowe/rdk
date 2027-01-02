@@ -37,6 +37,7 @@ const previousRdk = "v0.5.13"
 var notReadByThePreviousRdk = map[string]string{
 	"alarms":                   "a queue names its function under `connections`, so its definition had to be edited",
 	"api-names":                "the kind `dns-zone` is new, and so is a name for an `http-api`",
+	"audit-policy":             "the kinds `external-policies` and `policy/audit` are new",
 	"cdn":                      "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
 	"cors":                     "`cors_origins`, of a bucket and of an `http-api`, is new",
 	"dashboard":                "the kind `dashboard` is new",
@@ -48,6 +49,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"managed-zone":             "the kind `dns-zone` is new, and so is a zone of the type `managed`",
 	"open-call":                "a call that is open to anyone is new",
 	"pool-details":             "a connection's `apps` is new",
+	"pull-requests":            "the kind `policy/pull-request` is new",
 	"queue":                    "a queue names its function under `connections`, so its definition had to be edited",
 	"schedule":                 "the kinds `schedule` and `policy/schedule` are new",
 	"stepfunction":             "the kinds `stepfunction` and `policy/stepfunction` are new",
@@ -55,6 +57,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"stepfunction-connections": "the kind `stepfunction` is new, and so are its connections to anything but a function",
 	"stepfunction-events":      "the kind `stepfunction` is new, and so are its connections to event buses and its `starters`",
 	"queue-events":             "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
+	"schemas":                  "the directory `schemas` is new, and so is what names a schema",
 	"secret":                   "the kind `secret` is new",
 	"shared-events":            "a bus's `subscribe_permissions` is new",
 	"shared-policies":          "the kind `external-policies` is new",

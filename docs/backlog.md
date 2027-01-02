@@ -7,16 +7,6 @@ picked up.
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
 order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B62**.
 
-## B1: Requiring account-local buckets by policy
-
-**Why.** Buckets are account-local by default (DD-20), but any definition can opt
-out. An organisation can enforce the namespace in AWS with the
-`s3:x-amz-bucket-namespace` condition key; `account_local: false` then fails at
-apply with `AccessDenied`. A policy (DD-7) could refuse it in `rdk apply`.
-
-**What it touches.** Policies (DD-29, DD-36) exist. What is missing is the rules that no definition may
-break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies-design.md` has what is decided.
-
 ## B2: ISO-partition regions
 
 **Why.** The deployment file's `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
@@ -615,14 +605,6 @@ DD-26 has what is built. Not built:
 - **Merge queues.** The pipeline would have to run for `merge_group` too, and decide what a plan means there.
 - **The number of approvals in a definition.** It is set on GitHub, and `protect.sh` keeps it.
 
-## B34: A pull request does not say that production will be refused
-
-**Why.** The pipeline refuses to deploy to production if its reviewers are not set up in GitHub. One finds out only
-after the merge, once `dev` has deployed. The pull request could have said so.
-
-**What it touches.** The plan job or its comment, and the check in `check-reviewers.sh`. To find out: whether the token of
-a pull request's run may read the protection rules of an environment. If it cannot tell, it must not say that all is well.
-
 ## B35: Upgrades: what is left
 
 **Why.** DD-25 has what a first release needs. These are left out of it.
@@ -845,54 +827,19 @@ are programs of the same sort.
   caller, so IAM can hold it to a kind of row, such as `LOGIN#`, but not to the caller's own.
 - **The definition of live updates,** where such a program would stand in place of `function`. Channels, messages and pages stay as they are.
 
-## B48: Audit report
+## B48: What is left of the audit report
 
-**Why.** rdk refuses what is unsafe, and lets a project depart from that where it says so. These bypasses are spread over many files, and each is looked at once, in the
-review that lets it in. Nothing shows all of them together, or which are still there a year later. Someone who answers for several
-projects has to read each repository. The user asked for this entry (2027-01-01).
+**Why.** The audit report is built (DD-88): `rdk audit`, and a `policy/audit` that names a system which can refuse a deployment. Its design,
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`, left these for later:
 
-**What it does.** Each project sends a report about itself to one place. It serves compliance, and also shows what is deployed and what infrastructure there is:
+- **Showing on a pull request which bypasses it adds or takes away.** The report lists all of them, and not what is new.
+- **A weekly report from projects that nobody deploys.** An accepted vulnerability has a last day, and nobody hears that it passed. Until then, the receiver has each one's last day.
+- **Required reasons for the bypasses that have none,** such as `deletion_protection: false`. The report says that no reason is given.
+- **A ready-made receiver.** Each organisation has to write its own, from "Write a receiver" in the README.
 
-- **Every bypass**, with its reason, where one is written. This matters most.
-- **The deployment:** the commit, the version of rdk, the environment, when it was, and who approved it.
-- **The infrastructure:** the definitions, the settings that hold in each environment, as `rdk explain` shows them, and the connections.
-
-**Maybe it can also refuse.** The report goes out at the start of the pipeline, to an endpoint and not only a store. If that answers "don't do that", the
-pipeline fails before it changes anything. The decision is then made outside the repository, where nobody who writes the definitions can override it. That could also
-be the answer to rules that no definition may break (DD-7's mandates), which [account-local buckets by policy](#b1-requiring-account-local-buckets-by-policy) waits for.
-
-**The bypasses that exist today:**
-
-- **Permissions:** a statement of raw Terraform that is not held to the project's tags (`without_tags`, which has a reason), and the `permissions` and `access` of its
-  modules as a whole. Raw Terraform is itself a way around the kinds.
-- **Open to anyone:** the calls of an API that need no login (`x-rdk-auth: open`).
-- **Protection turned off:** `deletion_protection: false`, in a definition or as a policy's default, and a bucket that is not `account_local`.
-- **Checks:** vulnerabilities that are accepted until a day, with a reason (`.govulncheck-accept`, `.osv-accept`), secrets that are accepted (`.betterleaksignore`,
-  `.betterleaks.toml`), packages that are used before they are 7 days old (`new_packages`, with a reason), rules that an OpenAPI document leaves out
-  (`x-lint-ignore`), and comments and settings files that switch off rules of the other checks.
-- **Policies that loosen a default,** such as test logins in production (`allow_test_logins`), or alarms that are not sent.
-- **Production without reviewers** in the deployment file.
-
-**What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
-`places` of a `policy/alarms` (DD-85). An organisation can set the place once and share that
-policy with its repositories (DD-79). The deploy roles, which have no permission for such a place today. It is probably in another account.
-Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
-
-**Open questions.**
-
-- Where it is made and sent: in the pipeline? `rdk apply` knows the definitions and policies, and stays offline. Only the pipeline knows what was deployed, and has a login to AWS.
-- When: after each deployment, or also on a schedule. A project that nobody deploys has accepted vulnerabilities whose day passes.
-- What the place is, such as a bucket, or an endpoint if it can refuse, and what the format is. Something has to read reports from many projects and several versions of rdk.
-- What happens when the place cannot be reached, or is slow: whether the deployment stops, or goes on with a warning. If it stops, a fault there holds up every project.
-- Whether a second report follows at the end. One at the start says what is about to be deployed, and not how it went.
-- Whether a pull request asks too, so that a refusal is seen before the merge. Its check job has no login to AWS and no secrets, on purpose. Its plan job has a login that
-  can only read.
-- What notices a report that is missing. Whoever can change the pipeline can take the step out, so the receiver has to know which projects to expect.
-- What a refusal says, and how someone gets an exception.
-- What must stay out: secrets, and the text of a finding that could hold one. The report has account numbers, and a list of weak points, so few should read it.
-- Whether a project can change or delete a report once it is sent. A compliance report should be safe from that.
-- Whether a pull request shows the bypasses that it adds or takes away.
-- What happens inside raw Terraform, which rdk cannot see. The report must say so, and not look complete.
+**What it touches.** The first needs the report of the base of the pull request, beside its own (`internal/audit`, and the check and plan jobs). The second needs a job in
+`rdk-security.yml` with `id-token: write`, and a `moment` of its own. The third changes the kinds, and so the definitions of every project that has such a
+bypass. The fourth would be something that rdk runs and not only generates.
 
 ## B49: Check data in flight against its classification
 
@@ -902,8 +849,9 @@ people wrote down. Code can send something else, by mistake or after a change, a
 **What it does.** It looks at data as it is sent, and finds what does not match the classification: a message with a person's address in it, on a connection that
 is said to carry none.
 
-**What it waits for.** The classification itself (R32), as there is nothing to compare with before. It may also depend on [shared schemas](#b50-schemas-defined-in-one-place): if each field
+**What it waits for.** The classification itself (R32), as there is nothing to compare with before. It may also depend on [shared schemas](#b50-schemas-in-one-place-what-is-left): if each field
 has a class, a check has to find only what is not in the schema, or is in the wrong field. Without them it can only guess from what a text looks like.
+Schemas exist (DD-89). Classified fields are part 4 of B50, and this can build on those and on [the check of a message's form](#b58-check-messages-against-their-schemas).
 
 **What it touches.** The code that rdk makes for functions, which sees each request, answer and message already, and the relay that sends a table's events. Raw Terraform and
 calls that a function makes by itself go past both, unless rdk supplies the client for them.
@@ -918,33 +866,18 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 - What a finding says. It must name the connection and the field, and never hold the data itself.
 - Whether other ways are enough: a marked value that the tests after a deployment send through, to see where it ends up, or the data protection of CloudWatch Logs,
   which finds patterns in logs only.
-- Whether the findings go into the [audit report](#b48-audit-report).
+- Whether the findings go into the [audit report](#b48-what-is-left-of-the-audit-report).
 
-## B50: Schemas defined in one place
+## B50: Schemas in one place: what is left
 
-**Why.** What goes over a connection is described in several ways today. An API has an OpenAPI document, with schemas that rdk checks each request against. A queue's messages
-have a Go type of the project's own, and a schedule's `message` is JSON that rdk cannot check against that type. Live updates name a type for each channel's messages, and a table's events
-have named fields. So two sides of a connection can disagree,
-and nobody knows until a message fails. The user asked for this entry (2027-01-01).
+Part 1 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) is built: the files in `schemas/`, their Go types, naming them, and comparing what a schedule and a table send. Left, in this order, each a pull request of its own:
 
-**What it does.** A project defines its schemas in one place, and a connection says which of them it uses. rdk makes that easy where it can. For a function, it makes the Go types
-from the schema and checks what comes in, as it does for an API's calls.
+- **Part 2: a schema in an API's document.** `$ref: ../schemas/address.yaml` works there, the API uses the same Go type, and the published document has a copy of the schema in it.
+- **Part 3: a send function for queues,** for each schema that a function's connection names, such as `h.work.SendIndexJob(ctx, job)`. Then one live test, which needs the user's approval first.
+- **Part 4: `policy/schemas`, and classifying a schema and its fields** (`x-rdk-data-classification`), with the tags in Go. Until then `rdk apply` refuses that keyword. The policy finds a connection that names no schema, also where only the other side does.
+- **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`.
 
-**What it touches.** A new kind of definition, or a directory of schema files. The connections of queues, schedules, event buses, tables' events, live updates and functions, which would name a schema.
-The making of Go types and the library that checks requests, which exist for OpenAPI. TypeScript apps, which could have types from the same schemas.
-[The check of data in flight](#b49-check-data-in-flight-against-its-classification), which would gain from it.
-
-**Open questions.**
-
-- Which format. JSON Schema is close to what OpenAPI has, so the same tools could serve both.
-- Whether an OpenAPI document can refer to a shared schema, so that an API and a queue have the same thing described once.
-- Whether naming a schema is optional. The Go types that projects have today must keep working.
-- Which changes to a schema are safe while old messages wait in a queue, or while the two sides are deployed at different times, and whether `rdk apply` refuses the others.
-- Whether another repository can use a project's schemas, through `rdk fetch` or as [external policies](#b14-external-policies-what-is-left) are shared.
-- Whether a field can have a class for data classification, and other marks such as "never in a log". rdk could then work out what a connection carries, and people
-  would have less to write.
-- Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
-- What a connection to raw Terraform or to something outside rdk does with a schema, as rdk makes no code there.
+Not in any part: comparing a schema with its last version, typing the input of a whole job of a step function, and whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these.
 
 ## B51: Encryption keys: what is left
 
@@ -1009,6 +942,34 @@ starting a function, AppSync asking one, or a step function calling its steps. E
 - How much it would free. Most of the boundary is for functions, so this has to be measured first.
 - Whether the apply role could then give a role the wrong one of the two. IAM can ask that a role has one of them, and not which kind of role it is, unless the names say so.
 - How roles that are deployed already get the other boundary. The apply role may not change the boundary of a role today (`Never`), so they would have to be made again.
+
+## B58: Check messages against their schemas
+
+**Why.** A schema (DD-89) says what a message has, and nothing checks it. The Go type settles only the fields and their types. A limit such as `maxLength` is for people to read, and a required field that is missing
+comes out empty. The user asked for this entry (2027-01-02).
+
+**What it does.** It checks a message when it is sent, in the schema's `New` function, and when it comes in, before the handler gets it. `New` returns an error already, so no call to it has to change.
+
+**How it differs from [B49](#b49-check-data-in-flight-against-its-classification).** This asks whether a message has the right form, which is always a clear yes or no. B49 asks whether a field of the right form holds data that it
+shouldn't, and can only make a good guess.
+
+**What it touches.** `New` in `internal/openapi/apigen/shared.go`, the code for queues, steps and live updates, and the relay that sends a table's events. Functions would need the library that checks an API's requests, or checks that rdk writes out in Go.
+
+**Open questions.**
+
+- What happens to a message that fails: whether it is tried again, as now for one that can't be read, or set aside at once.
+- Which changes to a schema are safe while old messages wait in a queue, or while the two sides are deployed at different times, and whether `rdk apply` refuses the others.
+- Whether it is always on, and what it costs in each call.
+
+## B59: TypeScript types from schemas
+
+**Why.** A web app gets what an API answers and what live updates send, and its author writes the types for both by hand. So they can differ from what is sent. The user asked for this entry (2027-01-02).
+
+**What it does.** rdk makes TypeScript types from `schemas/`, and from an API's document, for the web apps of the project.
+
+**What it touches.** The type maker in `internal/openapi/apigen`, which has the schemas in a form that isn't Go's, and where an app finds what rdk makes. Part 2 of [B50](#b50-schemas-in-one-place-what-is-left) comes first, so that an API and live updates share a type.
+
+**Open question.** Whether the types are enough, or an app also needs a client for the API and for live updates.
 
 ## B61: Something outside a project sends events to its bus
 

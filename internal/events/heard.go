@@ -61,7 +61,7 @@ func StepSettings(connection []schema.Field) []schema.Field {
 	heard := HeardSettings(connection)
 	heard[0].Required = false
 	heard[0].Description = "The names of the events that start a job, each one job. A table or another step function of this project has to send each of them to the bus."
-	return append([]schema.Field{{Name: nameField, Type: schema.IdentifierType, MaxLen: maxName,
+	return append([]schema.Field{{Name: NameField, Type: schema.IdentifierType, MaxLen: maxName,
 		Description: "The name of an event that the steps send, in an entry of its own, which has nothing else. No other entry for the bus can have it, of this definition or another. The steps write what is in it.",
 		Example:     "account-closed"}}, heard...)
 }
@@ -76,7 +76,7 @@ func (s Sent) BySteps() bool { return len(s.On) == 1 && s.On[0] == SentByStep }
 // ParseStep reads one entry of a step function's connection: what the steps send, or what starts a job. One of the two
 // is nil.
 func ParseStep(settings map[string]any) (*Sent, *Heard, *schema.FieldError) {
-	name, sends := settings[nameField].(string)
+	name, sends := settings[NameField].(string)
 	_, listens := settings[EventsField]
 	wrong := func(field, summary, hint string) (*Sent, *Heard, *schema.FieldError) {
 		return nil, nil, &schema.FieldError{Code: diag.CodeEventEntryUnclear, Field: field, Summary: summary, Hint: hint}
@@ -86,7 +86,7 @@ func ParseStep(settings map[string]any) (*Sent, *Heard, *schema.FieldError) {
 		if !sends {
 			return wrong(EventsField, "is not there, and neither is event, so nothing says what the connection is for", "write events: [<name>] for events that start a job, or event: <name> for one that the steps send")
 		}
-		return wrong(nameField, summary, "make two entries of it")
+		return wrong(NameField, summary, "make two entries of it")
 	}
 	if listens {
 		h, err := ParseHeard(settings)

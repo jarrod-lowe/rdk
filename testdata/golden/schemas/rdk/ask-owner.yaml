@@ -1,0 +1,3 @@
+kind: lambda
+name: ask-owner
+description: Asks the owner of an account

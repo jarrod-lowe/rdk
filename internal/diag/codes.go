@@ -387,6 +387,17 @@ const (
 	CodeKeyClassificationsTooLong = "encryption-key-classifications-too-long"
 	// A key that a store names as its key and as an old one.
 	CodeKeyOldAndCurrent = "encryption-key-old-and-current"
+	// Of the schemas in schemas/ (DD-89).
+	CodeSchemaInvalid      = "schema-invalid"
+	CodeSchemaUnsupported  = "schema-unsupported"
+	CodeSchemaName         = "schema-name"
+	CodeSchemaFileIgnored  = "schema-file-ignored"
+	CodeSchemaUnknown      = "schema-unknown"
+	CodeSchemaAndType      = "schema-and-type"
+	CodeSchemaNotTaken     = "schema-not-taken"
+	CodeSchemaNotToldApart = "schema-not-told-apart"
+	CodeSchemaMismatch     = "schema-mismatch"
+	CodeSchemaCanBeNull    = "schema-can-be-null"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -456,6 +467,7 @@ var all = []string{
 	CodeSubscribeRole, CodeSubscribeClassesDiffer, CodeSubscribeTooLarge, CodeRoleEverywhere,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeKeyOldAndCurrent, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
+	CodeSchemaInvalid, CodeSchemaUnsupported, CodeSchemaName, CodeSchemaFileIgnored, CodeSchemaUnknown, CodeSchemaAndType, CodeSchemaNotTaken, CodeSchemaNotToldApart, CodeSchemaMismatch, CodeSchemaCanBeNull,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -473,6 +485,7 @@ var warnings = map[string]bool{
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
+	CodeSchemaFileIgnored:  true,
 	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true, CodeStepsUploadUnsure: true, CodeStepsPermissionUnused: true,
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -97,7 +98,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+sharedBusesSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), len(policySources(defs)) > 0)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, defs)+alarmsSection(defs, envs, given)+auditSection(envs, given)+eventsSection(defs)+gotEventsSection(defs)+jobEventsSection(defs)+stepEventsSection(defs)+startersSection(defs, envs, names)+sharedBusesSection(defs, envs, names)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), len(policySources(defs)) > 0)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), namesOfKind(defs, lambda.Name), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -186,6 +187,13 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			e.VersionsKept, _ = given.ForAll(lambda.Name, lambda.VersionsKept, e.Type).Value.(int)
 		}
 	}
+	for i := range pipe.Environments {
+		e := &pipe.Environments[i]
+		e.Audit = auditOf(given, e.Type)
+		if e.Type == naming.TypeProd {
+			e.MissingReviewers, e.DifferentReviewers = given.PullRequest(policy.MissingReviewers, e.Type), given.PullRequest(policy.DifferentReviewers, e.Type)
+		}
+	}
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
@@ -240,6 +248,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	if slices.ContainsFunc(defs, requiresGo) {
 		if err := out.Seed(DependabotFile, dependabot); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(ctx.Schemas)) {
+		if err := out.Shared(path.Join(schema.SchemasDir, name), ctx.Schemas[name]); err != nil {
 			return nil, err
 		}
 	}
