@@ -1,0 +1,7 @@
+kind: stepfunction
+name: close-account
+description: Erases an account when its owner says so
+steps: workflows/close-account.yaml
+connections:
+  ask-owner: [{}]
+  erase: [{}]

@@ -1,0 +1,247 @@
+{
+  "components": {
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "title": "No"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "What went wrong"
+      }
+    },
+    "schemas": {
+      "Address": {
+        "additionalProperties": false,
+        "description": "Where something is delivered",
+        "example": {
+          "city": "Nelson",
+          "country": "NZ"
+        },
+        "properties": {
+          "city": {
+            "example": "Nelson",
+            "maxLength": 80,
+            "pattern": "^[^\\n]*$",
+            "type": "string"
+          },
+          "country": {
+            "example": "NZ",
+            "maxLength": 2,
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "type": "object"
+      },
+      "Parcel": {
+        "additionalProperties": false,
+        "description": "A parcel to pack and send",
+        "example": {
+          "to": {
+            "country": "NZ"
+          },
+          "type": "parcel",
+          "weight": 2
+        },
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Parcel.kilos"
+          },
+          "note": {
+            "example": "Fragile",
+            "maxLength": 200,
+            "nullable": true,
+            "pattern": "^[^\\n]*$",
+            "type": "string"
+          },
+          "returnTo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              }
+            ],
+            "description": "Where it goes if nobody takes it, or null to throw it away",
+            "example": {
+              "country": "AU"
+            },
+            "nullable": true
+          },
+          "speed": {
+            "default": "slow",
+            "enum": [
+              "slow",
+              "fast"
+            ],
+            "example": "fast",
+            "type": "string"
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              }
+            ],
+            "description": "Who gets it"
+          },
+          "type": {
+            "enum": [
+              "parcel"
+            ],
+            "example": "parcel",
+            "type": "string"
+          },
+          "weight": {
+            "$ref": "#/components/schemas/Parcel.kilos"
+          },
+          "with": {
+            "description": "What goes in the same box",
+            "example": [],
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": [
+          "type",
+          "to",
+          "weight"
+        ],
+        "type": "object"
+      },
+      "Parcel.kilos": {
+        "description": "A weight in kilograms",
+        "example": 2.5,
+        "exclusiveMinimum": true,
+        "maximum": 30,
+        "minimum": 0,
+        "type": "number"
+      },
+      "Problem": {
+        "description": "A fault",
+        "example": {
+          "title": "No"
+        },
+        "properties": {
+          "title": {
+            "example": "No",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Support",
+      "url": "https://parcels.test/help"
+    },
+    "description": "Parcels, for a machine",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Kiosk",
+    "version": "1"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/parcels": {
+      "post": {
+        "operationId": "dropParcel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "to": {
+                  "country": "NZ"
+                },
+                "type": "parcel",
+                "weight": 2
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Parcel"
+              }
+            }
+          },
+          "description": "The parcel",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "to": {
+                    "country": "NZ"
+                  },
+                  "type": "parcel",
+                  "weight": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Parcel"
+                }
+              }
+            },
+            "description": "The parcel as it was taken"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Leave a parcel",
+        "tags": [
+          "parcels"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "description": "Production",
+      "url": "https://kiosk.parcels.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Parcels",
+      "name": "parcels"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+kind: lambda
+name: warehouse
+description: Tells the warehouse what happened

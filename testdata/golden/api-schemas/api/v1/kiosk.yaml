@@ -1,0 +1,33 @@
+openapi: 3.0.3
+info:
+  title: Kiosk
+  version: "1"
+  description: Parcels, for a machine
+  contact: { name: Support, url: "https://parcels.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://kiosk.parcels.test", description: Production }]
+tags: [{ name: parcels, description: Parcels }]
+security: [{ aws: [] }]
+x-rdk-function: machine
+paths:
+  /parcels:
+    post:
+      operationId: dropParcel
+      summary: Leave a parcel
+      tags: [parcels]
+      requestBody:
+        description: The parcel
+        required: true
+        content: { application/json: { schema: { $ref: ../../schemas/parcel.yaml }, example: { type: parcel, to: { country: NZ }, weight: 2 } } }
+      responses:
+        "200": { description: The parcel as it was taken, content: { application/json: { schema: { $ref: ../../schemas/parcel.yaml }, example: { type: parcel, to: { country: NZ }, weight: 2 } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+components:
+  responses:
+    Problem: { description: What went wrong, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" }, example: { title: No } } } }
+  schemas:
+    Problem: { type: object, description: A fault, required: [title], example: { title: No }, properties: { title: { type: string, pattern: "^.*$", example: No } } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }

@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -38,6 +39,21 @@ func openAPIDocuments(defs []parse.Definition) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// openAPICopies is what the check of those documents looks at in place of each that uses the project's schemas, by its path.
+func openAPICopies(defs []parse.Definition) map[string]pipeline.OpenAPICopy {
+	out := map[string]pipeline.OpenAPICopy{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if u, ok := k.(kind.SchemaUser); ok {
+			if document, places := u.LintCopy(d.Attrs); document != nil {
+				file, _ := u.DocumentPath(d.Attrs)
+				out[file] = pipeline.OpenAPICopy{Document: document, Places: places}
+			}
+		}
+	}
+	return out
 }
 
 // typeScriptApps is the apps that the pipeline checks and builds, sorted by name.

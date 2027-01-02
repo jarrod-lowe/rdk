@@ -1,0 +1,13 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: What a day's sweep is to do
+type: object
+required: [task, due, keep]
+properties:
+  task: { const: daily-sweep }
+  due: { type: string, format: date-time }
+  keep:
+    type: object
+    required: [unit, number]
+    properties:
+      unit: { const: days }
+      number: { type: integer, minimum: 1 }

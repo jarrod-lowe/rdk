@@ -50,12 +50,10 @@ func TraceField() schema.Field {
 		}}
 }
 
-// General is the fields that name an entry of a kind of policy that is about no one kind of definition. There are none
-// for any other policy.
+// General is the fields that name an entry of a kind of policy that is about what every kind can have: its log and its
+// traces. There are none for any other policy.
 func General(policyKind string) []schema.Field {
 	switch policyKind {
-	case Alarms:
-		return []schema.Field{PlaceField()}
 	case Logs:
 		return []schema.Field{LogField()}
 	case Traces:

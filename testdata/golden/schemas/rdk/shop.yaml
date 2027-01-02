@@ -1,0 +1,8 @@
+# Two events, with a method for the schema of each.
+kind: queue
+name: shop
+description: What the warehouse has to know
+connections:
+  events: [{ events: [order-placed, customer-moved] }]
+  warehouse:
+    - schemas: [order-placed, customer-moved]

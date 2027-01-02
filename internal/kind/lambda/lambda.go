@@ -93,11 +93,11 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
 				Example:     "Makes thumbnails of uploaded images"},
 			schema.DataClassificationField(),
-			{Name: "input", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api, handles a queue, is started by a schedule, does steps of a stepfunction or decides who may listen to live-updates has neither this nor output, as those say what it gets; any other has to have both.",
+			{Name: "input", Type: schema.TypeRefType, Choices: choices, OrSchema: true,
+				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, { type: <Name> } for one of your own, which rdk seeds once, or { schema: <name> } for one of the project's schemas. A function that answers an http-api, handles a queue, is started by a schedule, does steps of a stepfunction or decides who may listen to live-updates has neither this nor output, as those say what it gets; any other has to have both.",
 				Example:     "{ type: ResizeRequest }"},
-			{Name: "output", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api, handles a queue, is started by a schedule, does steps of a stepfunction or decides who may listen to live-updates has none.",
+			{Name: "output", Type: schema.TypeRefType, Choices: choices, OrSchema: true,
+				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, { type: <Name> } for one of your own, which rdk seeds once, or { schema: <name> } for one of the project's schemas. As for input, a function that answers an http-api, handles a queue, is started by a schedule, does steps of a stepfunction or decides who may listen to live-updates has none.",
 				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
 			{Name: "size_policy", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
@@ -269,6 +269,17 @@ func validateTypes(attrs map[string]any) *schema.FieldError {
 		}
 	}
 	return nil
+}
+
+// SchemasNamed is the schemas of the input and the output. It implements kind.SchemaNamer.
+func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
+	var out []schema.SchemaUse
+	for _, field := range []string{"input", "output"} {
+		if ref, _ := attrs[field].(schema.TypeRef); ref.Schema != "" {
+			out = append(out, schema.SchemaUse{Name: ref.Schema, Field: field})
+		}
+	}
+	return out
 }
 
 // CheckOwnType rejects a type of the user's that a field names, if its file would not be

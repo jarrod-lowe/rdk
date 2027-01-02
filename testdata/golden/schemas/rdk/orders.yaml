@@ -1,0 +1,29 @@
+# Each event has a schema, and rdk adds the type that it requires.
+kind: dynamodb-table
+name: orders
+description: Orders, and the customers who place them
+connections:
+  events:
+    - event: order-placed
+      on: [added]
+      filter: { new: { orderId: [{ exists: true }] } }
+      schemas: [order-placed]
+      reshape:
+        orderId: ${new.orderId}
+        total: { now: "${new.total}" }
+        delivery: { address: { country: "${new.country}", city: "${new.city}" } }
+        items: [{ sku: "${new.sku}" }]
+    - event: customer-moved
+      on: [changed]
+      refine: { changed: [country, city] }
+      schemas: [customer-moved]
+      reshape:
+        customerId: ${new.customerId}
+        to: { country: "${new.country}" }
+        from: { country: "${old.country}", city: "${old.city}" }
+    - event: order-needs-review
+      on: [changed]
+      filter: { new: { discountCode: [{ exists: true }] } }
+      schemas: [order-to-review]
+      reshape:
+        orderId: ${new.orderId}

@@ -1,0 +1,31 @@
+StartAt: AskOwner
+States:
+  AskOwner:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke.waitForTaskToken
+    x-rdk-function: ask-owner
+    x-rdk-input-schema: erase-job
+    x-rdk-output-schema: answer
+    TimeoutSeconds: 1209600
+    Assign: { job: "{% $states.input %}" }
+    Next: Decide
+  Decide:
+    Type: Choice
+    Choices:
+      - Condition: "{% $states.input = 'yes' %}"
+        Next: EraseFiles
+    Default: Kept
+  EraseFiles:
+    Type: Task
+    x-rdk-function: erase
+    x-rdk-input-schema: erase-job
+    x-rdk-output-schema: erased
+    Arguments: "{% $job %}"
+    Next: EraseLogin
+  EraseLogin: # a type of the project's own for one side
+    Type: Task
+    x-rdk-function: erase
+    x-rdk-input: Login
+    x-rdk-output-schema: erased
+    End: true
+  Kept: { Type: Succeed }

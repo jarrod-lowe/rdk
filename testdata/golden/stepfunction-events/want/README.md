@@ -718,7 +718,9 @@ contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-deployment file lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none. The plan of a pull
+request says so before the merge, and also if GitHub's reviewers are other people than
+the deployment file lists. A `policy/pull-request` can have it fail for that.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script

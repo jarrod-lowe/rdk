@@ -1,0 +1,151 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "clerk": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "PARCELS_QUEUE_URL": "${module.parcels.url}"
+      },
+      "description": "Answers at the desk, and hands parcels to the packer",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"clerk\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"clerk\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"clerk\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.parcels.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"clerk\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/clerk.zip"
+    },
+    "desk": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Takes parcels at the desk",
+      "document_function": "clerk",
+      "errors_alarm_name": "${replace(replace(var.names[\"desk\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "clerk": "${module.clerk.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"desk\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"desk\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "POST /parcels": {
+          "authorization": "AWS_IAM",
+          "function": "clerk"
+        },
+        "PUT /home": {
+          "authorization": "AWS_IAM",
+          "function": "clerk"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "kiosk": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Takes parcels at the kiosk",
+      "document_function": "machine",
+      "errors_alarm_name": "${replace(replace(var.names[\"kiosk\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "machine": "${module.machine.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"kiosk\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"kiosk\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "POST /parcels": {
+          "authorization": "AWS_IAM",
+          "function": "machine"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "machine": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Answers at the kiosk",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"machine\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"machine\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"machine\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"machine\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/machine.zip"
+    },
+    "packer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "parcels": "${module.parcels.for_function}"
+      },
+      "description": "Packs parcels",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"packer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"packer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"packer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"packer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/packer.zip"
+    },
+    "parcels": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Parcels to pack",
+      "function_arn": "${module.packer.function_arn}",
+      "function_role_name": "${module.packer.role_name}",
+      "function_timeout_seconds": "${module.packer.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"parcels\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"parcels\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"parcels\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"parcels\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"parcels\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    }
+  }
+}

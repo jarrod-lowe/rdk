@@ -349,6 +349,30 @@ func TestACommentInAnAPIDocument(t *testing.T) {
 	}
 }
 
+// A schema with a file of its own is part of each API's document that uses it, and the code check looks at it there.
+func TestASchemasFileIsPartOfADocument(t *testing.T) {
+	files := project(t, "api-schemas")
+	files["schemas/address.yaml"] += "x-lint-ignore: owasp-no-additionalProperties # asked for\n"
+	files["schemas/unused.yaml"] = "description: Nobody's\ntype: string\nx-lint-ignore: info-contact\n"
+	r := report(t, files)
+	var documents, ignored []string
+	for _, d := range r.Documents {
+		documents = append(documents, d.File)
+	}
+	for _, c := range r.Checks {
+		if c.Form == "x-lint-ignore" {
+			ignored = append(ignored, fmt.Sprintf("%s:%d %s", c.File, c.Line, said(c.Reason)))
+		}
+	}
+	slices.Sort(documents)
+	if want := []string{"api/desk.yaml", "api/v1/kiosk.yaml", "schemas/address.yaml", "schemas/parcel.yaml"}; !slices.Equal(slices.Compact(documents), want) {
+		t.Errorf("the documents are %q, want %q", documents, want)
+	}
+	if want := []string{"schemas/address.yaml:10 asked for"}; !slices.Equal(ignored, want) {
+		t.Errorf("what is accepted is %q, want %q", ignored, want)
+	}
+}
+
 func TestTheReasonInAnAPIDocumentCanBeAboveTheKey(t *testing.T) {
 	f := forms[slices.IndexFunc(forms, func(f form) bool { return f.name == "x-lint-ignore" })]
 	for name, tc := range map[string]struct{ text, want string }{
@@ -400,6 +424,14 @@ func TestAConnectionsMessageIsThereWhole(t *testing.T) {
 	}
 }
 
+func TestATypeIsAsItIsWritten(t *testing.T) {
+	for ref, want := range map[schema.TypeRef]string{{AWS: "sqs.batch"}: "aws", {Type: "Note"}: "type", {Schema: "note"}: "schema"} {
+		if got, _ := plain(ref, nil, "").(map[string]any); len(got) != 1 || got[want] == nil || got[want] == "" {
+			t.Errorf("%#v: got %v, want its %s", ref, got, want)
+		}
+	}
+}
+
 func TestAnAddressIsCutHoweverItIsWritten(t *testing.T) {
 	for _, address := range []string{"https://a.example.com/x?key=abc", "HTTPS://a.example.com/x?key=abc", "HttpS://a.example.com/x?key=abc"} {
 		got, _ := withoutKeys(map[string]any{"openapi": []any{address}}).(map[string]any)
@@ -448,7 +480,7 @@ func TestEveryBypassOfAFieldHasAGroup(t *testing.T) {
 			look(f)
 		}
 	}
-	for _, f := range append(schema.DataStatementFields(), policy.SendField(), policy.PlaceField()) {
+	for _, f := range slices.Concat(schema.DataStatementFields(), policy.AuditFields(), []schema.Field{policy.SendField(), policy.PlaceField(), policy.AuditPlaceField()}) {
 		look(f)
 	}
 }
@@ -517,5 +549,31 @@ What rdk can't see
 	}
 	if got := (Report{}).Text(); got != "Nothing that rdk can see is less safe than its own defaults." {
 		t.Errorf("without bypasses: %q", got)
+	}
+}
+
+// The audit can be made to say less, too (DD-88).
+func TestBypassesOfTheAuditItself(t *testing.T) {
+	r := report(t, project(t, "audit-policy"))
+	if len(r.Bypasses) != 1 || r.Bypasses[0].Type != auditElsewhere || r.Bypasses[0].File != "rdk/audit.yaml" || r.Bypasses[0].Value != "https://audit.dev.example.com/rdk" || !slices.Equal(r.Bypasses[0].Environments, []string{"dev"}) {
+		t.Errorf("%+v", r.Bypasses)
+	}
+	for i, want := range []Audited{{"https://audit.dev.example.com/rdk", 30, "continue"}, {"https://audit.example.com/rdk", 300, "stop"}} {
+		if got := r.Environments[0].Environments[i].Audit; got == nil || *got != want {
+			t.Errorf("%+v, want %+v", got, want)
+		}
+	}
+	if s := setting(t, definition(t, r, "rdk/audit.yaml"), "wait_seconds", "dev"); s.Value != 30 || s.Default != 120 || !s.Differs {
+		t.Errorf("%+v", s)
+	}
+
+	const policy = "kind: policy/audit\nname: audit\ndescription: d\nwhen_unanswered: { default: continue }\n"
+	const place = "places: { us: { address: { default: \"https://audit.example.com\" } } }\ndefaults: { place: { default: us } }\n"
+	r = report(t, with(map[string]string{"rdk/audit.yaml": policy + place}))
+	if len(r.Bypasses) != 1 || r.Bypasses[0].Type != "audit-unanswered-continues" || r.Bypasses[0].File != "rdk/audit.yaml" || !slices.Equal(r.Bypasses[0].Environments, []string{"prod"}) {
+		t.Errorf("%+v", r.Bypasses)
+	}
+	if r = report(t, with(map[string]string{"rdk/audit.yaml": policy})); len(r.Bypasses) != 0 || r.Environments[0].Environments[0].Audit != nil {
+		t.Errorf("nobody is asked, and there is %+v", r.Bypasses)
 	}
 }

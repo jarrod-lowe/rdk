@@ -1,0 +1,5 @@
+kind: policy/pull-request
+name: pull-requests
+description: No merge while production has no reviewers
+missing_reviewers: { prod: fail }
+different_reviewers: { default: fail }

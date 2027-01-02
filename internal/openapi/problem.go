@@ -41,6 +41,8 @@ const (
 	// RuleName is for names that become the same name in Go, or none. An operationId also has to
 	// be one of its own in the document that the API publishes.
 	RuleName Rule = "name"
+	// RuleNotYet is for what is designed and not built.
+	RuleNotYet Rule = "not yet"
 )
 
 // Problem is one thing that is wrong with a document.
@@ -87,7 +89,7 @@ func (p Problems) Error() string {
 func (p Problems) Sorted() Problems {
 	out := slices.Clone(p)
 	slices.SortStableFunc(out, func(a, b Problem) int {
-		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Field, b.Field), cmp.Compare(a.Summary, b.Summary))
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Field, b.Field), cmp.Compare(a.Summary, b.Summary))
 	})
 	return slices.Compact(out)
 }

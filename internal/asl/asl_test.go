@@ -2,6 +2,7 @@ package asl
 
 import (
 	"encoding/json"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,9 +67,9 @@ func TestTheStepsForAWS(t *testing.T) {
 		t.Fatalf("%+v", wrong)
 	}
 	want := []Call{
-		{"AskOwner", "AskOwner", "ask-owner", "Question", "Answer", true, false, 10, "States.AskOwner.x-rdk-function"},
-		{"erase files", "EraseFiles", "erase-files", "EraseJob", "Erased", false, true, 30, "States.Both.Branches[0].States.erase files.x-rdk-function"},
-		{"TellFriend", "TellFriend", "erase-files", "Friend", "Told", false, false, 49, "States.Both.Branches[1].States.Each.ItemProcessor.States.TellFriend.x-rdk-function"},
+		{"AskOwner", "AskOwner", "ask-owner", own("Question"), own("Answer"), true, false, 10, "States.AskOwner.x-rdk-function"},
+		{"erase files", "EraseFiles", "erase-files", own("EraseJob"), own("Erased"), false, true, 30, "States.Both.Branches[0].States.erase files.x-rdk-function"},
+		{"TellFriend", "TellFriend", "erase-files", own("Friend"), own("Told"), false, false, 49, "States.Both.Branches[1].States.Each.ItemProcessor.States.TellFriend.x-rdk-function"},
 	}
 	if !reflect.DeepEqual(m.Calls, want) {
 		t.Errorf("got  %+v\nwant %+v", m.Calls, want)
@@ -185,7 +186,7 @@ States:
 		{"Theirs", "", "", "lambda:invoke", "", false, false, false, 21, "States.Theirs.Resource", "States.Theirs.Resource"},
 	} {
 		d := m.Directs[i]
-		if got := (brief{d.Step, d.Method, d.Connection, d.Action, d.Output, d.Waits, d.Syncs, d.OwnRetry, d.At.Line, d.At.Field, d.Resource.Field}); got != want {
+		if got := (brief{d.Step, d.Method, d.Connection, d.Action, d.Output.Type, d.Waits, d.Syncs, d.OwnRetry, d.At.Line, d.At.Field, d.Resource.Field}); got != want {
 			t.Errorf("got  %+v\nwant %+v", got, want)
 		}
 	}
@@ -336,6 +337,10 @@ func TestWhatIsWrongWithSteps(t *testing.T) {
 		{"a wait whose name is no method", "StartAt: 1st\nStates:\n  1st: { Type: Task, x-rdk-connection: q, Resource: " + sendWait + ", TimeoutSeconds: 60, x-rdk-output: Out, Arguments: { MessageBody: " + token + " }, End: true }", RuleWait, 3, "States.1st", "method"},
 		{"a function by its ARN", one("Type: Task, Resource: arn:aws:lambda:us-east-1:123456789012:function:x, End: true"), RuleFunction, 3, "States.A.Resource", "x-rdk-function"},
 		{"another resource beside a function", task(", Resource: arn:aws:states:::sns:publish"), RuleFunction, 3, "States.A.Resource", "cannot have"},
+		{"a type and a schema", one("Type: Task, x-rdk-function: f, x-rdk-input: In, x-rdk-input-schema: in, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input-schema", "has both"},
+		{"a schema's wrong name", one("Type: Task, x-rdk-function: f, x-rdk-input-schema: In, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input-schema", "has to be the name of a schema"},
+		{"a schema where nothing comes back", one(`Type: Task, Resource: "arn:aws:states:::dynamodb:putItem", x-rdk-output-schema: out, End: true`), RuleFunction, 3, "States.A.x-rdk-output-schema", "is only for a step that calls a function, or that waits"},
+		{"a schema for a step without a function", one(`Type: Task, Resource: "arn:aws:states:::dynamodb:putItem", x-rdk-input-schema: in, End: true`), RuleFunction, 3, "States.A.x-rdk-input-schema", "is only for a step that calls a function"},
 		{"no input", one("Type: Task, x-rdk-function: f, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input", "does not say the type"},
 		{"a type that is none", one("Type: Task, x-rdk-function: f, x-rdk-input: in, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input", "Go type"},
 		{"a type that is taken", one("Type: Task, x-rdk-function: f, x-rdk-input: Handler, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input", "Go type"},
@@ -386,4 +391,43 @@ func FuzzParse(f *testing.F) {
 	f.Add(closing, false)
 	f.Add("StartAt: A\nStates: { A: { Type: Map, ItemProcessor: 3, Catch: [1], Retry: {} } }", true)
 	f.Fuzz(func(_ *testing.T, steps string, express bool) { Parse([]byte(steps), "steps.yaml", "a", express) })
+}
+
+func own(name string) schema.TypeRef { return schema.TypeRef{Type: name} }
+
+func TestStepsNameSchemas(t *testing.T) {
+	m, wrong := Parse([]byte(`StartAt: Erase
+States:
+  Erase:
+    Type: Task
+    x-rdk-function: f
+    x-rdk-input-schema: erase-job
+    x-rdk-output-schema: erased
+    Next: Ask
+  Ask:
+    Type: Task
+    x-rdk-connection: q
+    Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken
+    TimeoutSeconds: 60
+    x-rdk-output-schema: answer
+    Arguments: { MessageBody: { token: "{% $states.context.Task.Token %}" } }
+    End: true
+`), "steps.yaml", "a", false)
+	if len(wrong) > 0 {
+		t.Fatalf("%+v", wrong)
+	}
+	if c := m.Calls[0]; c.Input != (schema.TypeRef{Schema: "erase-job"}) || c.Output != (schema.TypeRef{Schema: "erased"}) || m.Directs[0].Output != (schema.TypeRef{Schema: "answer"}) {
+		t.Errorf("%+v", m)
+	}
+	want := []schema.SchemaUse{
+		{Name: "erase-job", Line: 6, Field: "States.Erase.x-rdk-input-schema"},
+		{Name: "erased", Line: 7, Field: "States.Erase.x-rdk-output-schema"},
+		{Name: "answer", Line: 14, Field: "States.Ask.x-rdk-output-schema"},
+	}
+	if !reflect.DeepEqual(m.Schemas, want) {
+		t.Errorf("%+v", m.Schemas)
+	}
+	if b, _ := json.Marshal(m.Definition); strings.Contains(string(b), "x-rdk-") {
+		t.Errorf("%s", b)
+	}
 }

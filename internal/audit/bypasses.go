@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // Bypass is one thing that is less safe than rdk's own default. It is in another part of the report, too.
@@ -46,6 +47,7 @@ const (
 	checkSettings  = "check-settings-own"
 	ruleOff        = "rule-switched-off"
 	noReviewers    = "production-without-reviewers"
+	auditElsewhere = "audit-place-own"
 )
 
 // groups are what people see the bypasses under, in this order. A test finds a bypass of a field that is in none.
@@ -63,6 +65,7 @@ var groups = []struct {
 	{"Checks changed", []string{checkSettings}},
 	{"Comments", []string{ruleOff}},
 	{"Deployment", []string{noReviewers}},
+	{"The audit itself", []string{"audit-unanswered-continues", auditElsewhere}},
 }
 
 func groupOf(bypass string) int {
@@ -126,6 +129,7 @@ func (b *builder) bypasses() {
 			add(Bypass{Type: noReviewers, File: f.File, Setting: "reviewers", Environments: without})
 		}
 	}
+	b.ofAudit()
 	slices.SortStableFunc(b.report.Bypasses, func(x, y Bypass) int { return groupOf(x.Type) - groupOf(y.Type) })
 }
 
@@ -169,6 +173,30 @@ func (b *builder) ofSettings(d parse.Definition) {
 				}
 				b.add(x)
 			}
+		}
+	}
+}
+
+// ofAudit is what makes the audit itself say less. It is about no definition, so no settings of one have it.
+func (b *builder) ofAudit() {
+	for _, e := range b.envs {
+		says := b.project.Settings.Audit(e.Type)
+		if len(says.Address) == 0 {
+			continue // nobody is asked, so there is no answer to miss
+		}
+		for _, f := range policy.AuditFields() {
+			if f.Name != policy.AuditUnanswered {
+				continue
+			}
+			is, own := says.Unanswered[0], settings.Default(f, e.Type)
+			if f.LessSafe.Has(is.Value) && !same(is.Value, own) {
+				b.add(Bypass{Type: f.LessSafe.Bypass, File: is.Source.Path(apply.DefsDir), Setting: f.Name, Value: is.Value, Default: own, Environments: []string{e.Name}})
+			}
+		}
+		if shared, ok := says.InPlaceOfShared(); ok {
+			is := says.Address[0]
+			b.add(Bypass{Type: auditElsewhere, File: is.Source.ChosenPath(apply.DefsDir), Setting: "defaults.place", Value: is.Value,
+				About: fmt.Sprintf("reports go to another place than the shared one, %v", shared.Value), Environments: []string{e.Name}})
 		}
 	}
 }

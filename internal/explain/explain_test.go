@@ -568,6 +568,30 @@ senders[0].rule       test-rule  live       from rdk/jobs.yaml`: {
 	}
 }
 
+func TestTheSchemasThatADefinitionNames(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev,
+		"jobs.yaml":   "kind: queue\nname: jobs\ndescription: d\nconnections: { worker: [{ schemas: [index-job, remove-job] }] }\n",
+		"worker.yaml": "kind: lambda\nname: worker\ndescription: d\n",
+		"sums.yaml":   "kind: lambda\nname: sums\ndescription: d\ninput: { schema: numbers }\noutput: { schema: total }\nconnections: { jobs: [{ profile: send, schemas: [index-job] }] }\n"}
+	for name, want := range map[string][]string{
+		"jobs": {"what connections.worker[0] carries has the schemas index-job and remove-job"},
+		"sums": {"what connections.jobs[0] carries has the schema index-job", "input has the schema numbers", "output has the schema total"},
+	} {
+		got, _, err := resource(t, name, "", files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range want {
+			if !strings.Contains(got.Text.Summary, "\n\n"+line) {
+				t.Errorf("%s: no %q in\n%s", name, line, got.Text.Summary)
+			}
+			if !slices.ContainsFunc(got.Records, func(d diag.Diagnostic) bool { return d.Summary == line }) {
+				t.Errorf("%s: no record says %q", name, line)
+			}
+		}
+	}
+}
+
 // So are the web pages that may use a bucket. An empty list, for no page, is not a missing one.
 func TestAnOwnListByType(t *testing.T) {
 	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
@@ -827,5 +851,55 @@ nothing here uses it, as the project has no data classifications`},
 				t.Errorf("got\n%s\nwant at the end%s", got.Text.Summary, tt.want)
 			}
 		})
+	}
+}
+
+// Where audit reports go is about no resource, so the policy is what to ask for: an own one, or the source of a shared
+// one (DD-88).
+func TestWhereAuditReportsGo(t *testing.T) {
+	const (
+		at      = "rdk-fetched/house-rules/audit.yaml"
+		shared  = "kind: policy/audit\nname: audit\ndescription: d\nplaces:\n  all: { address: { default: \"https://audit.example.com/rdk\" } }\ndefaults: { place: { prod: all } }\nwait_seconds: { default: 300 }\n"
+		classes = "kind: policy/data-classification\nname: data\ndescription: d\nclassifications:\n  internal: { description: Ours, regions: anywhere }\n"
+	)
+	m := repofs.NewMem()
+	for p, text := range map[string]string{"config.yaml": config, "dev.yaml": dev, "prod.yaml": prod,
+		"own.yaml":         "kind: policy/audit\nname: own\ndescription: d\nwhen_unanswered: { prod: continue }\n",
+		"house-rules.yaml": "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n",
+	} {
+		m.Files()["rdk/"+p] = []byte(text)
+	}
+	copies := map[string][]byte{"audit.yaml": []byte(shared), "data.yaml": []byte(classes)}
+	for name, text := range copies {
+		m.Files()["rdk-fetched/house-rules/"+name] = text
+	}
+	m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", copies).Bytes()
+	want := strings.TrimPrefix(`
+                       dev  prod-eu
+audit.address          -    https://audit.example.com/rdk  dev: not used while no policy names a place
+                                                           prod-eu: place "all" in house-rules/audit v1.2.0 at rdk-fetched/house-rules/audit.yaml, by a default
+audit.wait_seconds     -    300                            dev: not used while no policy names a place
+                                                           prod-eu: a default in house-rules/audit v1.2.0 at rdk-fetched/house-rules/audit.yaml
+audit.when_unanswered  -    continue                       dev: not used while no policy names a place
+                                                           prod-eu: a default in rdk/own.yaml`, "\n")
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	for _, name := range []string{"own", "house-rules"} {
+		got, _, err := Resource(m, "rdk", name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		table, rest, _ := strings.Cut(got.Text.Summary, "\n\n")
+		if diff := cmp.Diff(squeeze(want), squeeze(table)); diff != "" {
+			t.Error(diff)
+		}
+		if strings.Contains(rest, "internal: Ours") != (name == "house-rules") {
+			t.Errorf("%s: then follows %q", name, rest)
+		}
+		if first := got.Records[1]; !strings.Contains(first.Summary, "audit.address is https://audit.example.com/rdk in prod-eu: place \"all\" in house-rules/audit v1.2.0 at "+at) {
+			t.Errorf("%+v", first)
+		}
+	}
+	if _, _, err := Resource(m, "rdk", "own", "nowhere"); err == nil {
+		t.Error("an unknown environment is accepted")
 	}
 }

@@ -50,6 +50,15 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		if err := connect.Error(unread); err != nil && d.Name == name && d.Kind == externalpolicies.Name {
 			return Explanation{}, warnings, err
 		}
+		if d.Name == name && (audits(d) || slices.ContainsFunc(d.Shared, audits)) {
+			x, err := audit(defs, dir, d, env, append(unread, found...))
+			if err == nil && slices.ContainsFunc(d.Shared, classifies) { // a source can have both
+				more := classifications(dir, d, classes)
+				x.Text.Summary += "\n\n" + more.Text.Summary
+				x.Records = append(x.Records, more.Records...)
+			}
+			return x, warnings, err
+		}
 		if d.Name != name || !classifies(d) && !slices.ContainsFunc(d.Shared, classifies) {
 			continue
 		}
@@ -233,9 +242,10 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 	return out
 }
 
-// stated is what the definition says of the data on its connections, of its result, and of its log and its traces.
+// stated is what the definition says of the data on its connections, of its result, and of its log and its traces: the
+// classification, and the schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
 func stated(d parse.Definition) []string {
-	var out []string
+	out := carries(d)
 	for _, s := range classification.Statements([]parse.Definition{d}) {
 		says := "between it and " + s.To + " the data is " + s.Class
 		switch {
@@ -257,12 +267,69 @@ func stated(d parse.Definition) []string {
 	return out
 }
 
+// carries is the schemas (DD-89) that the definition names.
+func carries(d parse.Definition) []string {
+	var out []string
+	schemas := func(names []string) string {
+		if len(names) == 1 {
+			return "the schema " + names[0]
+		}
+		return "the schemas " + settings.And(names)
+	}
+	for _, c := range d.Connections {
+		list, _ := c.Settings[schema.SchemasField].([]any)
+		var names []string
+		for _, name := range list {
+			if s, ok := name.(string); ok {
+				names = append(names, s)
+			}
+		}
+		if len(names) > 0 {
+			out = append(out, fmt.Sprintf("what connections.%s[%d] carries has %s", c.Target, c.Entry, schemas(names)))
+		}
+	}
+	k, _ := kind.Lookup(d.Kind)
+	if n, ok := k.(kind.SchemaNamer); ok {
+		for _, use := range n.SchemasNamed(d.Attrs) {
+			out = append(out, use.Field+" has "+schemas([]string{use.Name}))
+		}
+	}
+	return out
+}
+
 // notClassified is what to say of a resource that handles data and has no classification, by the level
 // that the project gives that.
 var notClassified = map[string]string{
 	policy.LevelError:   "it handles data and has no " + schema.DataClassification + ", so rdk apply will refuse it",
 	policy.LevelWarning: "it handles data and has no " + schema.DataClassification + ", of which rdk apply warns",
 	policy.LevelIgnore:  "it handles data and has no " + schema.DataClassification + ", which a policy accepts",
+}
+
+func audits(d parse.Definition) bool { return d.Kind == policy.Audit }
+
+// audit is where the audit reports of each environment go (DD-88), and what the pipeline does with the answer. It is
+// the same for every policy that says something of it, as they hold together.
+func audit(defs []parse.Definition, dir string, d parse.Definition, env string, wrong []diag.Diagnostic) (Explanation, error) {
+	t := table{dir: dir, def: d, one: env != ""}
+	var err error
+	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
+		return Explanation{}, err
+	}
+	resolved, more := settings.Resolve(defs)
+	if err := connect.Error(append(wrong, more...)); err != nil {
+		return Explanation{}, err
+	}
+	address, wait, unanswered := Row{Name: "audit." + policy.AuditAddress}, Row{Name: "audit." + policy.AuditWait}, Row{Name: "audit." + policy.AuditUnanswered}
+	for _, e := range t.columns {
+		says := resolved.Audit(e.Type)
+		if len(says.Address) == 0 {
+			nowhere := []settings.Value{{Source: settings.Source{Unused: "no policy names a place"}}}
+			says = settings.Audit{Address: nowhere, Wait: nowhere, Unanswered: nowhere}
+		}
+		address.Cells, wait.Cells, unanswered.Cells = append(address.Cells, says.Address), append(wait.Cells, says.Wait), append(unanswered.Cells, says.Unanswered)
+	}
+	t.rows = []Row{address, wait, unanswered}
+	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: t.text()}, t.records()}, nil
 }
 
 func classifies(d parse.Definition) bool { return d.Kind == policy.DataClassification }

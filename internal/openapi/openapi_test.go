@@ -558,7 +558,7 @@ func TestSchemas(t *testing.T) {
 		"exclusive in 3.1":    {"3.1.0", "{type: integer, exclusiveMinimum: 0, minimum: -3, exclusiveMaximum: 6}", Schema{Type: TypeInteger, Keywords: limits{"exclusiveMinimum": json.Number("0"), "minimum": json.Number("-3"), "exclusiveMaximum": json.Number("6")}}},
 		"of a number":         {"3.1.0", "{type: number, exclusiveMinimum: 0.5}", Schema{Type: TypeNumber, Keywords: limits{"exclusiveMinimum": json.Number("0.5")}}},
 		"an enum":             {"3.0.3", "{type: string, nullable: true, enum: [a, null]}", Schema{Type: TypeString, Nullable: true, Enum: []EnumValue{{"a", ""}}}},
-		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}}},
+		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}, Const: true}},
 		"typed consts":        {"3.1.0", "{type: string, oneOf: [{const: a}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", ""}}}},
 		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", "The A"}, {"b", ""}}}},
 		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Schema{Type: TypeObject, Properties: []Property{{"o", true, &Schema{Type: TypeString}}}}},
