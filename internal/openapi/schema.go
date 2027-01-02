@@ -55,6 +55,12 @@ type Schema struct {
 	// Example is the first example of the value, in JSON, or "". Nothing checks that it fits.
 	Example string
 
+	// Stated is the data classification that the schema says it has, if it does (DD-89). With several, each is of what the one
+	// before it is made of, such as a part that a $ref names, and the first one counts.
+	Stated []Classified
+	// Parts are those that the parts of an allOf say, of which this is made. Each is a list as Stated is, from the outside in.
+	Parts [][]Classified
+
 	At Place
 }
 
@@ -69,6 +75,8 @@ type Property struct {
 	Name     string
 	Required bool
 	Schema   *Schema
+	// Part is the classification of the part of an allOf that the field is from, if that has one.
+	Part *Classified
 }
 
 // Formats are the formats that rdk checks, by the type that each is of. One that it does
@@ -188,7 +196,7 @@ func (r *reader) schema(n *node) *Schema {
 		return nil
 	}
 
-	s := &Schema{Title: n.textOf("title"), Description: n.textOf("description"), At: place(n)}
+	s := &Schema{Title: n.textOf("title"), Description: n.textOf("description"), Stated: r.stated(n), At: place(n)}
 	if d := n.get("default"); d != nil {
 		s.Default = d.json()
 	}
@@ -228,7 +236,7 @@ func (r *reader) schemaRef(n, ref *node) *Schema {
 	}
 	if name, named := r.nameOf(target); named {
 		r.readNamed(name, target)
-		return &Schema{Ref: name, Description: n.textOf("description"), At: place(n)}
+		return &Schema{Ref: name, Description: n.textOf("description"), Stated: r.stated(n), At: place(n)}
 	}
 	if slices.Contains(r.inside, target) {
 		hint := "move it to components.schemas"
@@ -240,7 +248,11 @@ func (r *reader) schemaRef(n, ref *node) *Schema {
 	}
 	r.inside = append(r.inside, target)
 	defer func() { r.inside = r.inside[:len(r.inside)-1] }()
-	return r.schema(target)
+	s := r.schema(target)
+	if s != nil {
+		s.Stated = append(r.stated(n), s.Stated...)
+	}
+	return s
 }
 
 // nameOf is the name of a schema that has one: in components.schemas, or as a file.
@@ -371,6 +383,10 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 	nullBranch := false
 	const twice = "null fits two choices of the oneOf, so it is refused"
 	for _, b := range list.items {
+		if c := b.get(dataKey); c != nil && !r.published && (isNull(b) || b.get("const") != nil) {
+			r.reportOnce(c, RuleExtension, dataKey+" does nothing in one choice of a value", "put it beside "+key)
+			return nil
+		}
 		if isNull(b) {
 			if nullBranch && key == "oneOf" {
 				return refuse(b, twice, "remove one of them")
@@ -424,6 +440,7 @@ func wrap(inner, outer *Schema, nullable bool) *Schema {
 	if outer.Example != "" {
 		inner.Example = outer.Example
 	}
+	inner.Stated = append(slices.Clone(outer.Stated), inner.Stated...)
 	return inner
 }
 
@@ -504,9 +521,19 @@ type merge struct {
 	typed      bool     // one of the parts says type: object
 	parts      []*node
 	inside     []*node
+	stated     []Classified   // of the parts that are being read, from the outside in
+	classes    [][]Classified // of every part that has one
 }
 
 func (m *merge) add(n *node) bool {
+	if len(m.inside) > 0 { // the whole one's is read with the rest of it
+		outside := len(m.stated)
+		defer func() { m.stated = m.stated[:outside] }()
+		if here := m.r.statedAlong(n); len(here) > 0 {
+			m.stated = append(m.stated, here...)
+			m.classes = append(m.classes, slices.Clone(m.stated))
+		}
+	}
 	n = m.r.resolve(n)
 	if n == nil {
 		return false
@@ -582,13 +609,17 @@ func (m *merge) addProperties(list *node) bool {
 		m.names[item.key] = true
 		s := m.r.schema(item)
 		ok = ok && s != nil
-		m.properties = append(m.properties, Property{Name: item.key, Schema: s})
+		p := Property{Name: item.key, Schema: s}
+		if len(m.stated) > 0 {
+			p.Part = new(m.stated[len(m.stated)-1])
+		}
+		m.properties = append(m.properties, p)
 	}
 	return ok
 }
 
 func (m *merge) finish(s *Schema) bool {
-	s.Properties = m.properties
+	s.Properties, s.Parts = m.properties, m.classes
 	return m.r.setRequired(s, m.order, m.required)
 }
 

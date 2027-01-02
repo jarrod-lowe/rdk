@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info: { title: Orders, version: "1" }
+x-rdk-function: shop
+security: [{ aws: [] }]
+paths:
+  /orders/{id}:
+    post:
+      operationId: placeOrder
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, x-rdk-data-classification: internal } }
+        - { name: note, in: query, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: ../schemas/order-placed.yaml } } } }
+      responses:
+        "200":
+          description: Done
+          headers: { X-Number: { required: true, schema: { type: string, x-rdk-data-classification: internal } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Done' } } }
+components:
+  securitySchemes: { aws: { type: http, scheme: x, x-rdk-auth: iam } }
+  schemas:
+    Done:
+      type: object
+      x-rdk-data-classification: protected
+      required: [to, number]
+      properties:
+        to: { $ref: ../schemas/address.yaml }
+        number: { type: integer, x-rdk-data-classification: internal }
+        gone: { type: [string, 'null'] }

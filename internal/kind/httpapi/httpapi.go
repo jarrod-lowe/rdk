@@ -303,7 +303,8 @@ func (Kind) DataLinks(attrs map[string]any) []offer.DataLink {
 	for _, c := range doc.Calls {
 		l := offer.DataLink{Other: c.Function, File: file, At: schema.Place{Line: c.At.Line, Field: c.At.Field},
 			Edge: offer.Edge{Type: "answer", Description: "sends the call " + c.OperationID + " to", Data: offer.DataToTarget, Carries: offer.CarriesData, Returns: true},
-			What: "the call " + c.OperationID, Open: c.Auth.Check == openapi.AuthOpen, CanState: true}
+			What: "the call " + c.OperationID, Open: c.Auth.Check == openapi.AuthOpen, CanState: true,
+			Sent: doc.ClassesIn(c.Sent()...), Answered: doc.ClassesIn(c.Answered()...)}
 		if d := c.Data; d != nil {
 			l.Stated = &schema.DataStatement{Class: d.Class, Reason: d.Reason, LoweredFrom: d.LoweredFrom, Place: schema.Place{Line: d.At.Line, Field: d.At.Field}}
 		}

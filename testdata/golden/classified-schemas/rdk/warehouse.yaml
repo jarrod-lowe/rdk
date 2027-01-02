@@ -1,0 +1,11 @@
+kind: lambda
+name: warehouse
+description: Sends the parcels
+data_classification: protected
+connections:
+  counts:
+    - profile: send
+      schemas: [counted]
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only how many orders there were

@@ -1,0 +1,4 @@
+kind: lambda
+name: reports
+description: Counts the orders
+data_classification: internal

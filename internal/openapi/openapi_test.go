@@ -563,7 +563,7 @@ func TestSchemas(t *testing.T) {
 		"a const":             {"3.1.0", "{const: 1.0}", Schema{Type: TypeInteger, Enum: []EnumValue{{"1", ""}}, Const: true}},
 		"typed consts":        {"3.1.0", "{type: string, oneOf: [{const: a}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", ""}}}},
 		"consts":              {"3.1.0", "{oneOf: [{const: a, title: The A}, {const: b}]}", Schema{Type: TypeString, Enum: []EnumValue{{"a", "The A"}, {"b", ""}}}},
-		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Schema{Type: TypeObject, Properties: []Property{{"o", true, &Schema{Type: TypeString}}}}},
+		"allOf":               {"3.1.0", "{allOf: [{$ref: '#/components/schemas/Other'}], required: [o]}", Schema{Type: TypeObject, Properties: []Property{{Name: "o", Required: true, Schema: &Schema{Type: TypeString}}}}},
 		"a default":           {"3.1.0", "{type: integer, default: 5}", Schema{Type: TypeInteger, Default: "5"}},
 		"an inner ref":        {"3.1.0", "{$ref: '#/components/schemas/Other/properties/o'}", Schema{Type: TypeString}},
 		"readOnly that isn't": {"3.0.3", "{type: string, readOnly: false}", Schema{Type: TypeString}},

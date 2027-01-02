@@ -420,9 +420,9 @@ States:
 		t.Errorf("%+v", m)
 	}
 	want := []schema.SchemaUse{
-		{Name: "erase-job", Line: 6, Field: "States.Erase.x-rdk-input-schema"},
-		{Name: "erased", Line: 7, Field: "States.Erase.x-rdk-output-schema"},
-		{Name: "answer", Line: 14, Field: "States.Ask.x-rdk-output-schema"},
+		{Name: "erase-job", Line: 6, Field: "States.Erase.x-rdk-input-schema", Function: "f"},
+		{Name: "erased", Line: 7, Field: "States.Erase.x-rdk-output-schema", Function: "f", Back: true},
+		{Name: "answer", Line: 14, Field: "States.Ask.x-rdk-output-schema", Back: true},
 	}
 	if !reflect.DeepEqual(m.Schemas, want) {
 		t.Errorf("%+v", m.Schemas)

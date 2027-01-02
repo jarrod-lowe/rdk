@@ -1,0 +1,14 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A customer has a new address
+x-rdk-data-classification: protected
+type: object
+required: [type, customerId, to]
+properties:
+  type:
+    const: customer-moved
+    x-rdk-data-classification: internal
+  customerId:
+    type: string
+    x-rdk-data-classification: internal
+  to: { $ref: address.yaml }
+  from: { $ref: address.yaml } # optional, and the same type

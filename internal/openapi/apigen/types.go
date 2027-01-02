@@ -36,6 +36,8 @@ type generator struct {
 	shared, optional bool
 	// importsShared says that the code for an API uses a type of that package.
 	importsShared bool
+	// within is the data classification around what is being made, or "" (DD-89).
+	within string
 	// sharedParts are the parts of those files that are schemas of their own in a document of OpenAPI 3.0, and that a type of
 	// that package has in it. They get a type here only if one of the API's own types uses them.
 	sharedParts map[string]bool
@@ -145,6 +147,8 @@ func (g *generator) presence(s *openapi.Schema, there bool, name string) string 
 // goType is the Go type of s when it is there and not null. Name is what a new type for it
 // is called.
 func (g *generator) goType(s *openapi.Schema, name string) string {
+	defer func(before string) { g.within = before }(g.within)
+	g.within = cmp.Or(statedBy(s), g.within)
 	g.checkDefault(s)
 	if s.Ref != "" {
 		return g.named(s.Ref)
@@ -202,6 +206,8 @@ func (g *generator) named(ref string) string {
 		return name
 	}
 	s := g.doc.Schemas[ref]
+	defer func(before string) { g.within = before }(g.within)
+	g.within = statedBy(s)
 	g.types[ref] = true // before what is in it, as it can contain itself
 	g.defs[schemaDef+ref] = jsonSchema(s)
 	if hasFile {
@@ -275,6 +281,10 @@ func (g *generator) checkCount(s *openapi.Schema, p openapi.Property) bool {
 
 // about is the comment of a type.
 func (g *generator) about(name string, s *openapi.Schema) string {
+	return g.describe(name, s) + classifiedNote(g.base(s), s)
+}
+
+func (g *generator) describe(name string, s *openapi.Schema) string {
 	if g.shared {
 		return sharedAbout(name, s)
 	}
@@ -295,12 +305,25 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 		return
 	}
 	fields := g.members()
+	if g.within != "" { // Go has tags only for fields
+		fields.lines.WriteString("_ struct{} `" + classifiedTag(g.within) + "`\n")
+	}
+	whole := g.within
+	defer func() { g.within = whole }()
 	for _, p := range s.Properties {
 		at := p.Schema.At
 		field := g.fieldName(at, p.Name)
 		if !jsonName.MatchString(p.Name) {
 			g.problem(at, fmt.Sprintf("Go cannot read a field with the name %q", p.Name), "leave out quotes, commas and backslashes")
 			continue
+		}
+		g.within = whole
+		if p.Part != nil {
+			g.within = p.Part.Class
+		}
+		tag := g.classifiedTagOf(p.Schema)
+		if tag != "" {
+			tag = " " + tag
 		}
 		t := g.fieldType(p.Schema, p.Required, name+field)
 		if g.base(p.Schema).Type == openapi.TypeObject && !strings.Contains(t, ".") && !strings.HasPrefix(t, "*") && !strings.Contains(t, "[") {
@@ -312,7 +335,7 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 		} else {
 			g.checkCount(s, p)
 		}
-		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"`", field, t, p.Name, options), p.Schema.Description)
+		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"%s`", field, t, p.Name, options, tag), p.Schema.Description)
 	}
 	g.decls[name] = g.about(name, s) + fmt.Sprintf("type %s struct {\n%s}\n", name, fields.lines.String()) + g.fillMethod(name, s)
 }

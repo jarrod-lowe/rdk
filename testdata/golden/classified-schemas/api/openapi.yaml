@@ -1,0 +1,63 @@
+openapi: 3.1.0
+info:
+  title: The shop
+  version: "1"
+  description: The customers of the shop
+  contact: { name: Support, url: "https://shop.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://api.shop.test", description: Production }]
+tags: [{ name: customers, description: Customers }]
+x-rdk-function: customers
+security: [{ aws: [] }]
+paths:
+  /customers/{id}:
+    get:
+      operationId: getCustomer
+      summary: One customer
+      tags: [customers]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The customer
+          content: { application/json: { schema: { $ref: "#/components/schemas/Customer" }, example: { id: c1, address: { country: NZ }, nickname: null } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: moveCustomer
+      summary: Change where a customer lives
+      tags: [customers]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        description: The new address
+        required: true
+        content: { application/json: { schema: { $ref: ../schemas/address.yaml }, example: { country: NZ } } }
+      responses:
+        "204": { description: Done }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS } }
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: The customer's ID
+      schema: { type: string, pattern: "^[a-z0-9]+$", maxLength: 20, x-rdk-data-classification: internal }
+      example: c1
+  responses:
+    Problem: { description: What went wrong, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" }, example: { title: No } } } }
+  schemas:
+    Customer:
+      type: object
+      description: Someone who orders
+      x-rdk-data-classification: protected
+      required: [id, address]
+      example: { id: c1, address: { country: NZ }, nickname: null }
+      properties:
+        id: { type: string, pattern: "^[a-z0-9]+$", example: c1, x-rdk-data-classification: internal }
+        address: { $ref: ../schemas/address.yaml }
+        nickname: { type: [string, "null"], pattern: "^.*$", example: Jo }
+    Problem: { type: object, description: A fault, required: [title], example: { title: No }, properties: { title: { type: string, pattern: "^.*$", example: No } } }

@@ -1,0 +1,239 @@
+{
+  "components": {
+    "parameters": {
+      "Id": {
+        "description": "The customer's ID",
+        "example": "c1",
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "maxLength": 20,
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/problem+json": {
+            "example": {
+              "title": "No"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "What went wrong"
+      }
+    },
+    "schemas": {
+      "Address": {
+        "additionalProperties": false,
+        "description": "Where something is delivered",
+        "examples": [
+          {
+            "city": "Nelson",
+            "country": "NZ"
+          }
+        ],
+        "properties": {
+          "city": {
+            "examples": [
+              "Nelson"
+            ],
+            "maxLength": 80,
+            "pattern": "^[^\\n]*$",
+            "type": "string"
+          },
+          "country": {
+            "examples": [
+              "NZ"
+            ],
+            "maxLength": 2,
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "type": "object"
+      },
+      "Customer": {
+        "description": "Someone who orders",
+        "example": {
+          "address": {
+            "country": "NZ"
+          },
+          "id": "c1",
+          "nickname": null
+        },
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "id": {
+            "example": "c1",
+            "pattern": "^[a-z0-9]+$",
+            "type": "string"
+          },
+          "nickname": {
+            "example": "Jo",
+            "pattern": "^.*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "address"
+        ],
+        "type": "object"
+      },
+      "Problem": {
+        "description": "A fault",
+        "example": {
+          "title": "No"
+        },
+        "properties": {
+          "title": {
+            "example": "No",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Support",
+      "url": "https://shop.test/help"
+    },
+    "description": "The customers of the shop",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "The shop",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/customers/{id}": {
+      "get": {
+        "operationId": "getCustomer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": {
+                    "country": "NZ"
+                  },
+                  "id": "c1",
+                  "nickname": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                }
+              }
+            },
+            "description": "The customer"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "One customer",
+        "tags": [
+          "customers"
+        ]
+      },
+      "put": {
+        "operationId": "moveCustomer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "country": "NZ"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Address"
+              }
+            }
+          },
+          "description": "The new address",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Change where a customer lives",
+        "tags": [
+          "customers"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "description": "Production",
+      "url": "https://api.shop.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Customers",
+      "name": "customers"
+    }
+  ]
+}

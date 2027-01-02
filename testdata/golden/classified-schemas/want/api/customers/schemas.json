@@ -1,0 +1,177 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.GetCustomer200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Customer"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetCustomer400": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetCustomer403": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetCustomer429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.MoveCustomer204": {
+      "type": "object"
+    },
+    "reply.MoveCustomer400": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.MoveCustomer403": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.MoveCustomer429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "request.GetCustomer": {
+      "properties": {
+        "Id": {
+          "maxLength": 20,
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Id"
+      ],
+      "type": "object"
+    },
+    "request.MoveCustomer": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Address"
+        },
+        "Id": {
+          "maxLength": 20,
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Id",
+        "Body"
+      ],
+      "type": "object"
+    },
+    "schema.Address": {
+      "additionalProperties": false,
+      "properties": {
+        "city": {
+          "maxLength": 80,
+          "pattern": "^[^\\n]*$",
+          "type": "string"
+        },
+        "country": {
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "country"
+      ],
+      "type": "object"
+    },
+    "schema.Customer": {
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/schema.Address"
+        },
+        "id": {
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        },
+        "nickname": {
+          "pattern": "^.*$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "address"
+      ],
+      "type": "object"
+    },
+    "schema.Problem": {
+      "properties": {
+        "title": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,62 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "order-placed",
+      "bus": "events",
+      "on": [
+        "added"
+      ],
+      "reshape": {
+        "fields": {
+          "delivery": {
+            "fields": {
+              "address": {
+                "fields": {
+                  "city": {
+                    "from": [
+                      "new",
+                      "city"
+                    ]
+                  },
+                  "country": {
+                    "from": [
+                      "new",
+                      "country"
+                    ]
+                  }
+                }
+              },
+              "method": {
+                "fixed": {
+                  "S": "courier"
+                }
+              }
+            }
+          },
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          },
+          "total": {
+            "fields": {
+              "now": {
+                "from": [
+                  "new",
+                  "total"
+                ]
+              }
+            }
+          },
+          "type": {
+            "fixed": {
+              "S": "order-placed"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

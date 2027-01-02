@@ -43,8 +43,6 @@ const (
 	// RuleName is for names that become the same name in Go, or none. An operationId also has to
 	// be one of its own in the document that the API publishes.
 	RuleName Rule = "name"
-	// RuleNotYet is for what is designed and not built.
-	RuleNotYet Rule = "not yet"
 )
 
 // Problem is one thing that is wrong with a document.

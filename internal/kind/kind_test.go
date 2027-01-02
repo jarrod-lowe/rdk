@@ -411,6 +411,7 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 	accepted[policy.DataClassification] = true // about the data of every kind
 	accepted[policy.Rollout] = true            // about every deployment of functions
 	accepted[policy.PullRequest] = true        // about the pipeline
+	accepted[policy.Schemas] = true            // about the connections of every kind
 	for _, k := range All() {
 		if policy.Is(k.Name()) != accepted[k.Name()] {
 			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())

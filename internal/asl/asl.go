@@ -77,6 +77,8 @@ type Machine struct {
 	Directs []Direct
 	// Schemas is each place where a step names a schema, in the file's order.
 	Schemas []schema.SchemaUse
+	// Types is each place where one names a Go type instead, in the same order.
+	Types []schema.SchemaUse
 }
 
 // FunctionARN is in a Definition where AWS wants the ARN of this function.
@@ -145,7 +147,7 @@ func Parse(raw []byte, file, name string, express bool) (Machine, []Problem) {
 	if _, has := definition["QueryLanguage"]; !has {
 		definition["QueryLanguage"] = jsonata
 	}
-	return Machine{definition, r.calls, r.directs, r.schemas}, nil
+	return Machine{definition, r.calls, r.directs, r.schemas, r.named}, nil
 }
 
 // place is a node and where it is.
@@ -175,6 +177,7 @@ type reader struct {
 	calls    []Call
 	directs  []Direct
 	schemas  []schema.SchemaUse
+	named    []schema.SchemaUse // the Go types
 	problems []Problem
 	language string // of the whole file
 }

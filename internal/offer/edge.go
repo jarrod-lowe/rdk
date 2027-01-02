@@ -3,6 +3,7 @@ package offer
 import (
 	"errors"
 
+	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -122,4 +123,6 @@ type DataLink struct {
 	// Stated is which data it carries, if the author says so. CanState is false where there is no place to say it.
 	Stated   *schema.DataStatement
 	CanState bool
+	// Sent and Answered are the classifications in the schemas of what goes to Other, and of what comes back (DD-89).
+	Sent, Answered openapi.Classes
 }
