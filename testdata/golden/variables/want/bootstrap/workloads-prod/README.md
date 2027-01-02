@@ -575,9 +575,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - put a policy on those event buses, for rdk to say who outside the project may listen. IAM can't look into
     it, so it could also let another AWS account in;
-  - subscribe to an event bus of another project, and use its encryption key through EventBridge, only if the
-    bus or key has this environment's name in `rdk:environment`, and `rdk:shared` with the value `true`. The
-    bus's own policy says which events;
+  - subscribe to an event bus of another project, only if the bus has this environment's name in
+    `rdk:environment`, and `rdk:shared` with the value `true`. The bus's own policy says which events. For
+    the encryption keys of such projects' buses it can say that it may decrypt, only through EventBridge;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
   - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under

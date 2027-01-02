@@ -658,18 +658,19 @@ Resources:
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
                   StringLike:
                     kms:ViaService: !Sub events.${AWS::Region}.*
-              # The same for a subscriber on the bus of another project, which has shared it with this environment
-              # (DD-91). Only the key of such a bus has that tag.
-              - Sid: ReadSubscribersWithSharedKeys
+              # The same for a subscriber on the bus of another project in this environment (DD-91). Also once that project has
+              # stopped sharing the bus, or the subscriber could be neither read nor deleted (measured). Who may listen to
+              # the bus is for other statements, and for its own policy.
+              - Sid: ReadSubscribersWithOthersKeys
                 Effect: Allow
                 Action: kms:Decrypt
                 Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
                 Condition:
                   StringEquals:
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    aws:ResourceTag/rdk:shared: "true"
                   StringLike:
                     kms:ViaService: !Sub events.${AWS::Region}.*
+                    kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -1361,22 +1362,19 @@ Resources:
                 kms:ViaService:
                   - !Sub dynamodb.${AWS::Region}.*
                   - !Sub events.${AWS::Region}.*
-          # EventBridge asks whoever makes a subscriber for the use of the bus's key. This is for a bus of another project, which
-          # has shared it with this environment (DD-91). Only the key of such a bus has that tag.
-          - Sid: UseSharedKeys
+          # EventBridge asks whoever makes, reads or deletes a subscriber whether they may decrypt with the bus's key, and for no more
+          # (measured). This is for a bus of another project in this environment (DD-91), also once it isn't shared any more, as
+          # its subscriber could not be deleted then. ListenToSharedBuses and the bus's own policy say who may listen.
+          - Sid: UseKeysOfOthersBuses
             Effect: Allow
-            Action:
-              - kms:Decrypt
-              - kms:Encrypt
-              - kms:GenerateDataKey*
-              - kms:ReEncrypt*
+            Action: kms:Decrypt
             Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                aws:ResourceTag/rdk:shared: "true"
               StringLike:
                 kms:ViaService: !Sub events.${AWS::Region}.*
+                kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
           # With a grant DynamoDB keeps the use of a table's key. Only AWS's own services can get one here.
           - Sid: GrantOwnKeys
             Effect: Allow

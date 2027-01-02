@@ -527,16 +527,16 @@ Resources:
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
          StringLike:
           kms:ViaService: !Sub events.${AWS::Region}.*
-      - Sid: ReadSubscribersWithSharedKeys
+      - Sid: ReadSubscribersWithOthersKeys
         Effect: Allow
         Action: kms:Decrypt
         Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
         Condition:
          StringEquals:
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          aws:ResourceTag/rdk:shared: "true"
          StringLike:
           kms:ViaService: !Sub events.${AWS::Region}.*
+          kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
    Tags:
    - Key: rdk:project
      Value: !Ref Project
@@ -1057,20 +1057,16 @@ Resources:
         kms:ViaService:
         - !Sub dynamodb.${AWS::Region}.*
         - !Sub events.${AWS::Region}.*
-    - Sid: UseSharedKeys
+    - Sid: UseKeysOfOthersBuses
       Effect: Allow
-      Action:
-      - kms:Decrypt
-      - kms:Encrypt
-      - kms:GenerateDataKey*
-      - kms:ReEncrypt*
+      Action: kms:Decrypt
       Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        aws:ResourceTag/rdk:shared: "true"
        StringLike:
         kms:ViaService: !Sub events.${AWS::Region}.*
+        kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
     - Sid: GrantOwnKeys
       Effect: Allow
       Action: kms:CreateGrant
@@ -1544,7 +1540,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "ad979b7825643ea7e64fba1a51526bf5503d9918c762ce010180ce423d6f2996"
+  Value: "992c154813ca7f0f365171b36b5e1e9dc46434f227d3b34d770cdaa724eb5f94"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1552,6 +1548,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "e9d324416d20bc85e42bb44c50ced3e0a7ea9c5e6eda55ce7bb6476633ee7226"
+  Value: "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

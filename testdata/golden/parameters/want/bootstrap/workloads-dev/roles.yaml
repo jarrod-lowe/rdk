@@ -541,16 +541,16 @@ Resources:
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
          StringLike:
           kms:ViaService: !Sub events.${AWS::Region}.*
-      - Sid: ReadSubscribersWithSharedKeys
+      - Sid: ReadSubscribersWithOthersKeys
         Effect: Allow
         Action: kms:Decrypt
         Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
         Condition:
          StringEquals:
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          aws:ResourceTag/rdk:shared: "true"
          StringLike:
           kms:ViaService: !Sub events.${AWS::Region}.*
+          kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
    Tags:
    - Key: rdk:project
      Value: !Ref Project
@@ -1071,20 +1071,16 @@ Resources:
         kms:ViaService:
         - !Sub dynamodb.${AWS::Region}.*
         - !Sub events.${AWS::Region}.*
-    - Sid: UseSharedKeys
+    - Sid: UseKeysOfOthersBuses
       Effect: Allow
-      Action:
-      - kms:Decrypt
-      - kms:Encrypt
-      - kms:GenerateDataKey*
-      - kms:ReEncrypt*
+      Action: kms:Decrypt
       Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        aws:ResourceTag/rdk:shared: "true"
        StringLike:
         kms:ViaService: !Sub events.${AWS::Region}.*
+        kms:EncryptionContext:aws:events:event-busv2:arn: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
     - Sid: GrantOwnKeys
       Effect: Allow
       Action: kms:CreateGrant
@@ -1542,13 +1538,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "0d9f4271134a8593556e9455336fb22a80263aab5254082ce44bab7fa12d27f2"
+  Value: "396a0ab78254153dde6b41fa8f0f97488869b8d3515e06746804b24ef3f8b651"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "e9d324416d20bc85e42bb44c50ced3e0a7ea9c5e6eda55ce7bb6476633ee7226"
+  Value: "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

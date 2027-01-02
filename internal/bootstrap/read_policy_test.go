@@ -19,8 +19,8 @@ var (
 	ownTags = keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	// otherTags are a project's whose names begin acme-dev- too.
 	otherTags = keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
-	// sharedTags are those of a bus's key that another project shares with the environment of the same name (DD-91).
-	sharedTags = keys{"aws:ResourceTag/rdk:project": {"billing"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:shared": {"true"}}
+	// theirBusKey is what AWS says of the key of a bus in the environment of the same name of another project (DD-91).
+	theirBusKey = keys{"aws:ResourceTag/rdk:project": {"billing"}, "aws:ResourceTag/rdk:environment": {"dev"}, "kms:EncryptionContext:aws:events:event-busv2:arn": {"arn:aws:events:us-east-1:111111111111:event-busv2/billing-dev-events/a1"}}
 	viaLambda  = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
 )
 
@@ -295,9 +295,10 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 			policyCase{"the same with another project's key", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", otherTags)},
 			policyCase{"the same with a key that has no tags", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", nil)},
 			policyCase{"the same in another Region", false, "kms:Decrypt", keyARN + "k", viaKMS("events.eu-west-1.amazonaws.com", ownTags)},
-			policyCase{"the same with the shared key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", sharedTags)},
-			policyCase{"that key through another service", false, "kms:Decrypt", keyARN + "k", viaKMS("sqs.us-east-1.amazonaws.com", sharedTags)},
-			policyCase{"that key, used directly", false, "kms:Decrypt", keyARN + "k", sharedTags},
+			policyCase{"the same with the key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", theirBusKey)},
+			policyCase{"that key through another service", false, "kms:Decrypt", keyARN + "k", viaKMS("sqs.us-east-1.amazonaws.com", theirBusKey)},
+			policyCase{"another project's key for anything but a bus", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", keys{"aws:ResourceTag/rdk:project": {"billing"}, "aws:ResourceTag/rdk:environment": {"dev"}})},
+			policyCase{"that key, used directly", false, "kms:Decrypt", keyARN + "k", theirBusKey},
 			policyCase{"what DynamoDB decrypts with its key", role == "ApplyRole", "kms:Decrypt", keyARN + "k", viaKMS("dynamodb.us-east-1.amazonaws.com", ownTags)},
 			policyCase{"what S3 or SQS decrypts with its key", false, "kms:Decrypt", keyARN + "k", viaKMS("s3.us-east-1.amazonaws.com", ownTags)},
 			policyCase{"its key, used directly", false, "kms:Decrypt", keyARN + "k", ownTags},
@@ -492,7 +493,7 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	refused := readRefused()
 	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil},
 		policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)},
-		policyCase{"the same with the shared key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", sharedTags)})
+		policyCase{"the same with the key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", theirBusKey)})
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {
 			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })

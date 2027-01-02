@@ -596,6 +596,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	sibling := tags("ResourceTag", "acme", "prod")
 	theirs := tags("ResourceTag", "billing", "dev") // another project's, for an environment of the same name
 	shared := keys{"aws:ResourceTag/rdk:shared": {"true"}}
+	forABus := keys{"kms:EncryptionContext:aws:events:event-busv2:arn": {busARN + "billing-dev-events/a1"}}
 	bounded := keys{"iam:PermissionsBoundary": {boundary}}
 	wrong := keys{"iam:PermissionsBoundary": {"arn:aws:iam::aws:policy/AdministratorAccess"}}
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
@@ -744,7 +745,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"do so with its own bus", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "acme-dev-events/a1", own},
 		{"say who may listen to its own bus", true, "events:PutResourcePolicy events:GetResourcePolicy events:DeleteResourcePolicy", busARN + "acme-dev-events/a1", own},
 		{"listen to another project's event bus that is shared", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", merge(theirs, shared, send)},
-		{"use the encryption key of that bus through EventBridge", true, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"use the encryption key of another project's bus through EventBridge, shared or not any more", true, "kms:Decrypt", keyARN + "k", merge(theirs, forABus, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
 		// AWS does not show the policy whether a thing without tags is new, so the name holds these.
 		{"take an untagged event bus or subscriber with its names", true, "events:TagResource", subscriberARN + "acme-dev-reviews-events/b2", send},
 		{"listen to an untagged event bus with its names", true, "events:CreateSubscriber", busARN + "acme-dev-events/a1", send},
@@ -1145,11 +1146,12 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"listen to a shared event bus of another environment", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-prod-events/a1", merge(tags("ResourceTag", "billing", "prod"), shared)},
 		{"listen to a shared event bus that has no environment", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", merge(shared, send)},
 		{"change another project's subscriber to a shared event bus", false, "events:CreateSubscriber events:TagResource " + subscriberChanges, subscriberARN + "billing-dev-x/b2", merge(theirs, shared)},
-		{"use another project's shared encryption key through DynamoDB", false, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
-		{"use it directly", false, keyUse, keyARN + "k", merge(theirs, shared)},
-		{"use it in another Region", false, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"events.eu-west-1.amazonaws.com"}})},
-		{"use another environment's shared encryption key", false, keyUse, keyARN + "k", merge(tags("ResourceTag", "billing", "prod"), shared, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
-		{"use another project's encryption key that is not shared", false, keyUse, keyARN + "k", merge(theirs, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"use another project's encryption key through DynamoDB", false, keyUse, keyARN + "k", merge(theirs, forABus, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
+		{"use it directly", false, keyUse, keyARN + "k", merge(theirs, forABus)},
+		{"use it in another Region", false, keyUse, keyARN + "k", merge(theirs, forABus, keys{"kms:ViaService": {"events.eu-west-1.amazonaws.com"}})},
+		{"use another environment's encryption key", false, keyUse, keyARN + "k", merge(tags("ResourceTag", "billing", "prod"), forABus, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"use another project's encryption key for anything but a bus", false, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"encrypt with the key of another project's bus", false, "kms:Encrypt kms:GenerateDataKey kms:ReEncryptFrom kms:ReEncryptTo", keyARN + "k", merge(theirs, shared, forABus, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
 		{"change or keep a shared encryption key", false, "kms:CreateGrant kms:PutKeyPolicy kms:TagResource kms:UntagResource kms:ScheduleKeyDeletion", keyARN + "k", merge(theirs, shared, deletable, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}, "kms:GrantIsForAWSResource": {"true"}, "kms:ScheduleKeyDeletionPendingWindowInDays": {"30"}})},
 		{"do more with EventBridge", false, "events:RevokeResource events:CreateEventSource events:PutPermission events:PutRule events:PutTargets events:StartReplay events:CreateArchive", busARN + "acme-dev-events/a1", merge(own, deletable)},
 		{"delete an event bus that does not say it may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", own},
@@ -1622,7 +1624,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"ReadKeyNames":         "AWS has no resource for it",
 		"NameOwnKeys":          "an alias has no tags, and AWS asks ChangeOwnKeys about its key too",
 		"ListenToSharedBuses":  "a bus of another project, by the tags rdk:environment and rdk:shared; the subscriber itself is held to both by ChangeOwnEvents",
-		"UseSharedKeys":        "the key of such a bus, by the same tags, and only through EventBridge",
+		"UseKeysOfOthersBuses": "the key of a bus of the same environment, by its tag and by what EventBridge says it is for, and only through EventBridge",
 		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
@@ -1723,8 +1725,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	plan := size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest()))
 	t.Logf("apply role %d, plan role %d, read policy %d", total, plan, ReadOwn)
 	// It was 4,868 before SettingsPolicy. What is left is its state, the zones of domain names, and what it may do less than the apply role.
-	// Two statements of the use of keys through EventBridge (DD-84, DD-91) took it to 1,692. They are here as the apply role has its own.
-	if plan > 1700 {
+	// Two statements of the use of keys through EventBridge (DD-84, DD-91) took it to 1,768. They are here as the apply role has its own.
+	if plan > 1800 {
 		t.Errorf("the plan role's inline policies are %d characters, of IAM's 10,240: what it reads of a kind goes in SettingsPolicy", plan)
 	}
 	// This is far below the limit so that growth is noticed: a kind should cost an
@@ -1830,7 +1832,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 43, "e9d324416d20bc85e42bb44c50ced3e0a7ea9c5e6eda55ce7bb6476633ee7226"
+	const version, hash = 43, "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

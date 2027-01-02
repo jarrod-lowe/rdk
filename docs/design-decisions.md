@@ -4745,7 +4745,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
   What schemas refer to is there too, once, so that two events with one `address` can have one type.
   The schemas of events that aren't shared stay out. `openapi.Bundle` makes this, and a test reads the result back as the same schemas.
 - **A `$ref` to a part of a file that is in no place for a schema is refused** if an event is shared with it, such as `#/x-parts/line`. What that part refers to would be missing from the file.
-- **The apply role may subscribe to a bus with two tags:** its own environment in `rdk:environment`, and `rdk:shared`. The project of the bus is not in the condition, as the bus's policy decides about that. A key goes by the same tags, and works only through EventBridge.
+- **The apply role may subscribe to a bus with two tags:** its own environment in `rdk:environment`, and `rdk:shared`. The project of the bus is not in the condition, as the bus's policy decides about that.
+- **Both roles may decrypt with the key of any bus of their environment, only through EventBridge.** EventBridge asks for that, and for nothing else, of whoever makes, reads or deletes a subscriber (measured). It doesn't need `rdk:shared`: after a bus had stopped being shared, the other project could not plan any more, so it could not take its own subscriber away, and the bus could not be deleted. Who may listen is still held by the bus's tags and its policy.
   `RolesVersion` is 43, as 42 is kept for other work.
 - **A kind can have findings whose level a policy sets** (`schema.Kind.Findings`, `findings` in its policy). The first is `role_in_every_environment`, a warning by itself: one role that fits in every environment could mix test and production.
 - **The audit report lists it too, and an entry that names no project** (DD-88). Letting in every rdk project of an environment is allowed, and someone should see it.
