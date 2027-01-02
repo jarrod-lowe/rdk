@@ -27,6 +27,7 @@ type Set struct {
 	doc    *openapi.Document
 	checks httpapi.Schemas
 	files  map[string][]byte
+	raw    map[string][]byte
 }
 
 // schemaName is the rule for a file's name, which is that for the name of a definition.
@@ -117,7 +118,10 @@ func read(files []openapi.SchemaFile) (Set, error) {
 	if err != nil {
 		return Set{}, err
 	}
-	out := Set{doc, checks, map[string][]byte{}}
+	out := Set{doc, checks, map[string][]byte{}, map[string][]byte{}}
+	for _, f := range files {
+		out.raw[f.Path] = f.Raw
+	}
 	for _, f := range code {
 		out.files[f.Name] = f.Content
 	}
@@ -161,6 +165,9 @@ func (s Set) File(name string) string {
 
 // GoFiles is the package with the types, by the files' names.
 func (s Set) GoFiles() map[string][]byte { return s.files }
+
+// Raw is the files of the schemas, as they are written, by their paths.
+func (s Set) Raw() map[string][]byte { return s.raw }
 
 // CanBeNull reports whether null fits the schema as a whole.
 func (s Set) CanBeNull(name string) bool {

@@ -443,7 +443,17 @@ func TestEveryDocumentIsReadAgain(t *testing.T) {
 		if err != nil || !is.Match(raw) {
 			return err
 		}
-		d, err := Parse(raw, p)
+		read := func() (*Document, error) { return Parse(raw, p) }
+		// A golden project's document can use the schemas of its project.
+		if in, ok := strings.CutPrefix(filepath.ToSlash(p), "../../testdata/golden/"); ok {
+			project, inside, _ := strings.Cut(in, "/")
+			files, err := schemaFilesOf(filepath.Join("../../testdata/golden", project))
+			if err != nil {
+				return err
+			}
+			read = func() (*Document, error) { return ParseWith(raw, inside, files) }
+		}
+		d, err := read()
 		if err != nil {
 			return err
 		}
@@ -451,7 +461,7 @@ func TestEveryDocumentIsReadAgain(t *testing.T) {
 		t.Run(filepath.ToSlash(p), func(t *testing.T) {
 			checkRoundTrip(t, d)
 			for range 5 {
-				if again, err := Parse(raw, p); err != nil || string(again.Published) != string(d.Published) {
+				if again, err := read(); err != nil || string(again.Published) != string(d.Published) {
 					t.Fatalf("another time it differs: %v", err)
 				}
 			}
@@ -461,6 +471,22 @@ func TestEveryDocumentIsReadAgain(t *testing.T) {
 	if err != nil || n < 6 {
 		t.Errorf("%d documents, %v", n, err)
 	}
+}
+
+func schemaFilesOf(project string) ([]SchemaFile, error) {
+	paths, err := filepath.Glob(filepath.Join(project, "schemas", "*"))
+	if err != nil {
+		return nil, err
+	}
+	files := make([]SchemaFile, 0, len(paths))
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, SchemaFile{Path: "schemas/" + filepath.Base(p), Raw: raw})
+	}
+	return files, nil
 }
 
 // The copy of another API's document: one form for one content, and the document is read from it.

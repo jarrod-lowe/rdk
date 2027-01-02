@@ -1,0 +1,5 @@
+# Its document names schemas that a queue uses too, so both have the same types in Go.
+kind: http-api
+name: desk
+description: Takes parcels at the desk
+openapi: api/desk.yaml

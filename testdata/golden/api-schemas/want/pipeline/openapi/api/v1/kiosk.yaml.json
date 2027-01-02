@@ -1,0 +1,255 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Kiosk",
+    "version": "1",
+    "description": "Parcels, for a machine",
+    "contact": {
+      "name": "Support",
+      "url": "https://parcels.test/help"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://kiosk.parcels.test",
+      "description": "Production"
+    }
+  ],
+  "tags": [
+    {
+      "name": "parcels",
+      "description": "Parcels"
+    }
+  ],
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "x-rdk-function": "machine",
+  "paths": {
+    "/parcels": {
+      "post": {
+        "operationId": "dropParcel",
+        "summary": "Leave a parcel",
+        "tags": [
+          "parcels"
+        ],
+        "requestBody": {
+          "description": "The parcel",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Parcel"
+              },
+              "example": {
+                "type": "parcel",
+                "to": {
+                  "country": "NZ"
+                },
+                "weight": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The parcel as it was taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Parcel"
+                },
+                "example": {
+                  "type": "parcel",
+                  "to": {
+                    "country": "NZ"
+                  },
+                  "weight": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Problem": {
+        "description": "What went wrong",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "title": "No"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "description": "A fault",
+        "required": [
+          "title"
+        ],
+        "example": {
+          "title": "No"
+        },
+        "properties": {
+          "title": {
+            "type": "string",
+            "pattern": "^.*$",
+            "example": "No"
+          }
+        }
+      },
+      "Address": {
+        "description": "Where something is delivered",
+        "type": "object",
+        "required": [
+          "country"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$",
+            "maxLength": 2,
+            "example": "NZ"
+          },
+          "city": {
+            "type": "string",
+            "pattern": "^[^\\n]*$",
+            "maxLength": 80,
+            "example": "Nelson"
+          }
+        },
+        "example": {
+          "country": "NZ",
+          "city": "Nelson"
+        }
+      },
+      "Parcel": {
+        "description": "A parcel to pack and send",
+        "type": "object",
+        "required": [
+          "type",
+          "to",
+          "weight"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "example": "parcel",
+            "enum": [
+              "parcel"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              }
+            ],
+            "x-lint-ignore": [
+              "no-unnecessary-combinator"
+            ],
+            "description": "Who gets it"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Address"
+          },
+          "weight": {
+            "$ref": "#/components/schemas/Parcel.kilos"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/Parcel.kilos"
+          },
+          "speed": {
+            "type": "string",
+            "enum": [
+              "slow",
+              "fast"
+            ],
+            "default": "slow",
+            "example": "fast"
+          },
+          "note": {
+            "pattern": "^[^\\n]*$",
+            "maxLength": 200,
+            "example": "Fragile",
+            "type": "string",
+            "nullable": true
+          },
+          "returnTo": {
+            "description": "Where it goes if nobody takes it, or null to throw it away",
+            "example": {
+              "country": "AU"
+            },
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Address"
+              }
+            ],
+            "x-lint-ignore": [
+              "no-unnecessary-combinator"
+            ],
+            "nullable": true
+          },
+          "with": {
+            "description": "What goes in the same box",
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            },
+            "example": []
+          }
+        },
+        "example": {
+          "type": "parcel",
+          "to": {
+            "country": "NZ"
+          },
+          "weight": 2
+        }
+      },
+      "Parcel.kilos": {
+        "type": "number",
+        "description": "A weight in kilograms",
+        "maximum": 30,
+        "example": 2.5,
+        "minimum": 0,
+        "exclusiveMinimum": true
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "type": "http",
+        "scheme": "aws4-hmac-sha256",
+        "x-rdk-auth": "iam",
+        "description": "Signed by a role of AWS"
+      }
+    }
+  }
+}
