@@ -5,7 +5,7 @@
 // must also live in .github/workflows), so what varies between repositories is
 // the generated environments.json and checks.json (definitions) and the deployment's
 // JSON (its data), read by the actions and scripts at run time. One job of the weekly
-// workflow, with its action and script, is only for a project that takes shared policies.
+// workflow, with its action and script, is only for a project that takes shared policies or schemas.
 // Like bootstrap, the package does no I/O: it adds files to a repofs.FileSet.
 package pipeline
 
@@ -139,7 +139,7 @@ type Spec struct {
 	// Fetched is the names of the definitions that want a copy of a file from somewhere else,
 	// sorted: the check of a pull request looks whether these have changed (DD-48).
 	Fetched []string
-	// PolicySources is the repositories that policies come from, sorted by name (DD-79):
+	// PolicySources is the repositories that policies and schemas come from, sorted by name (DD-79, DD-89):
 	// policy-versions.sh asks for newer versions of those. Without any, neither the script nor its
 	// job is there.
 	PolicySources []PolicySource
@@ -160,7 +160,7 @@ type Spec struct {
 	BrowserTests []schema.BrowserTests
 }
 
-// PolicySource is one definition of policies from another repository.
+// PolicySource is one definition of policies, or of schemas, from another repository.
 type PolicySource struct {
 	Name string `json:"name"`
 	// File is the definition's file, from the root of the repository.
@@ -168,6 +168,8 @@ type PolicySource struct {
 	// Repository is the owner and the name, on github.com.
 	Repository string `json:"repository"`
 	Version    string `json:"version"`
+	// What is "schemas" for those, and left out for policies.
+	What string `json:"what,omitempty"`
 }
 
 // sharedPoliciesMark is the line of security.yml that the job for shared policies follows, at the
@@ -176,7 +178,7 @@ type PolicySource struct {
 const sharedPoliciesMark = "\n  # @SHARED_POLICIES@\n"
 
 // ofSharedPolicies reports whether a static file, by its path, is only for a project that takes
-// policies from other repositories.
+// policies or schemas from other repositories.
 func ofSharedPolicies(p string) bool {
 	return p == "static/scripts/policy-versions.sh" || strings.HasPrefix(p, "static/actions/policy-versions/")
 }

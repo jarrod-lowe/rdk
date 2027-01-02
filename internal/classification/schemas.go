@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -30,7 +31,12 @@ func (t Table) Schemas(defs []parse.Definition, graph connect.Graph, set schemas
 			c.defs[d.Name] = d
 		}
 	}
-	c.stated(set.Classes(), "")
+	for _, name := range set.Names() {
+		// Another repository's names mean nothing in a project that has none of its own.
+		if source, _ := schema.SplitSchema(name); source == "" || t.Any() {
+			c.stated(set.Classes(name), "")
+		}
+	}
 	sorted := c.sorted()
 	for _, d := range sorted {
 		for _, l := range dataLinks(d) {
@@ -123,7 +129,11 @@ func (c *schemaChecker) stated(classes openapi.Classes, document string) {
 		if _, known := c.classes[s.Class]; !known {
 			if !c.told[key] {
 				c.told[key] = true
-				c.add(c.unknown(file, at, s.Class))
+				wrong := c.unknown(file, at, s.Class)
+				if strings.HasPrefix(file, schema.FetchedDir+"/") {
+					wrong.Hint = fmt.Sprintf("the schema is another repository's, and its names have to be this project's too. Add %q to the %s of a policy here, or take a version of it without that", s.Class, policy.ClassificationsField)
+				}
+				c.add(wrong)
 			}
 			continue
 		}

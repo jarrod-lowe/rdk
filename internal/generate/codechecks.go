@@ -131,7 +131,7 @@ var checkDescriptions = map[codecheck.Name]string{
 
 // checksSection documents the code checks of this repository. Empty when there are no
 // environments, since there is no pipeline then.
-func checksSection(envs []naming.Environment, asked []codecheck.Name, sharedPolicies bool) string {
+func checksSection(envs []naming.Environment, asked []codecheck.Name, shared string) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -187,7 +187,7 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name, sharedPoli
 	}
 	b.WriteString("\n")
 	jobs := "four"
-	if sharedPolicies {
+	if shared != "" {
 		jobs = "five"
 	}
 	b.WriteString("### The weekly run\n")
@@ -208,11 +208,11 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name, sharedPoli
 	b.WriteString("  to upgrade, and closes it when you have upgraded. If you close it yourself, the next run\n")
 	b.WriteString("  opens another. If issues are switched off, or GitHub does not answer, it says so and\n")
 	b.WriteString("  passes. With a version of rdk that is not a release, it compares nothing.\n")
-	if sharedPolicies {
-		b.WriteString("- `policy-versions` does the same for the shared policies: it keeps an issue open while there\n")
+	if shared != "" {
+		b.WriteString("- `policy-versions` does the same for the shared " + shared + ": it keeps an issue open while there\n")
 		b.WriteString("  is a newer version than a definition names, with the steps to take it. It cannot look in a\n")
 		b.WriteString("  private repository, and then only warns, in the run. If you remove the last definition of\n")
-		b.WriteString("  shared policies, the job goes too, so close its issue yourself.\n")
+		b.WriteString("  shared " + shared + ", the job goes too, so close its issue yourself.\n")
 	}
 	b.WriteString("\n")
 	b.WriteString("Two things about it are GitHub's:\n")

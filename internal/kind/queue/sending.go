@@ -59,10 +59,19 @@ type sentData struct {
 // clientData is one queue that a function sends to, for the template.
 type clientData struct {
 	Function, Queue, Description, Package, Prefix string
-	// The import paths of the runtime, of the project's schemas, and of the runtime of limits, which is empty for a function
-	// without them.
-	Runtime, Schemas, Limits string
-	Messages                 []sentData
+	// The import paths of the runtime, and of the runtime of limits, which is empty for a function without them.
+	Runtime, Limits string
+	managed         string
+	Messages        []sentData
+}
+
+// Schemas is the imports of the messages' types.
+func (c clientData) Schemas() []string {
+	var types []schema.TypeRef
+	for _, m := range c.Messages {
+		types = append(types, m.Type)
+	}
+	return schema.SchemaImports(c.managed, types...)
 }
 
 // GenerateForConsumer makes a client for each queue that the function sends messages of the project's schemas to.
@@ -81,7 +90,7 @@ func (k Kind) GenerateForConsumer(function string, targets []emit.Connected, ctx
 			description, _ := t.Attrs["description"].(string)
 			c := &clientData{Function: function, Queue: t.Target, Description: strings.Join(strings.Fields(description), " "),
 				Prefix:  strings.TrimSuffix(lambda.New().DeliveredKey(t.Target, urlKey), "_QUEUE_URL"),
-				Runtime: path.Join(managed, senderDir), Schemas: path.Join(managed, schema.SchemasDir)}
+				Runtime: path.Join(managed, senderDir), managed: managed}
 			if ctx.Limited[function] {
 				c.Limits = path.Join(managed, "lambdalimits")
 			}
@@ -90,7 +99,7 @@ func (k Kind) GenerateForConsumer(function string, targets []emit.Connected, ctx
 		named, _ := t.Settings[schema.SchemasField].([]string)
 		for _, s := range named {
 			if !slices.ContainsFunc(clients[i].Messages, func(m sentData) bool { return m.Schema == s }) {
-				clients[i].Messages = append(clients[i].Messages, sentData{s, schema.GoName(s), schema.TypeRef{Schema: s}})
+				clients[i].Messages = append(clients[i].Messages, sentData{s, schema.SchemaGoName(s), schema.TypeRef{Schema: s}})
 			}
 		}
 	}

@@ -1,5 +1,5 @@
-// Package schemas is the project's own schemas, each in a file in schemas/ (DD-89). It reads them, and says what rdk apply
-// has to know of them: their types in Go, which of them a function can tell apart, and whether what a definition sends
+// Package schemas is the schemas that a project can name (DD-89): its own, each in a file in schemas/, and those of other
+// sources, such as another repository. It reads them, and says what rdk apply has to know of them: their types in Go, which of them a function can tell apart, and whether what a definition sends
 // fits one.
 package schemas
 
@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/openapi/apigen"
 	"github.com/jarrod-lowe/rdk/internal/openapi/apigen/httpapi"
@@ -22,12 +23,39 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// Set is all of a project's schemas. The zero Set has none.
+// Source is where a project gets schemas from that are not its own. What a definition names is the source's name, a / and
+// the schema's.
+type Source interface {
+	Name() string
+	// Files are the schemas, all in one directory, which can refer to each other and to nothing else.
+	Files() []openapi.SchemaFile
+}
+
+// Set is all the schemas that a project can name. The zero Set has none.
 type Set struct {
+	// parts are the project's own, under "", and those of each source, under its name.
+	parts map[string]part
+}
+
+// part is the schemas of one place. Their names are without the source's here.
+type part struct {
 	doc    *openapi.Document
 	checks httpapi.Schemas
 	files  map[string][]byte
 	raw    map[string][]byte
+}
+
+var split = schema.SplitSchema
+
+// find is a schema, and the part that it is in.
+func (s Set) find(name string) (p part, of *openapi.Schema, ok bool) {
+	source, own := split(name)
+	p, ok = s.parts[source]
+	if !ok {
+		return part{}, nil, false
+	}
+	of = p.doc.Schemas[own]
+	return p, of, of != nil
 }
 
 // schemaName is the rule for a file's name, which is that for the name of a definition.
@@ -43,15 +71,66 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleName:        diag.CodeSchemaName,
 }
 
-// Load reads the schemas of a project. Without the directory there are none. It returns warnings of the files there that are
-// no schemas too, and there is no Set if anything else is wrong.
-func Load(store repofs.Store) (Set, []diag.Diagnostic) {
+// Load reads the schemas of a project, and those of its sources. It returns warnings of the files in schemas/ that are no
+// schemas too, and there is no Set if anything else is wrong.
+func Load(store repofs.Store, sources ...Source) (Set, []diag.Diagnostic) {
+	set := Set{map[string]part{}}
+	p, ds := own(store)
+	if p.doc != nil {
+		set.parts[""] = p
+	}
+	for _, source := range sources {
+		p, wrong := readSource(source)
+		for i := range wrong {
+			wrong[i].Code = diag.CodeFetchedUnusable
+			wrong[i].Hint += ". It is not this project's to correct: take another version of " + source.Name() + ". If the schema is right, this rdk may be older than what made it: upgrade rdk"
+		}
+		ds = append(ds, wrong...)
+		if p.doc != nil {
+			set.parts[source.Name()] = p
+		}
+	}
+	if slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return !d.IsWarning() }) {
+		return Set{}, ds
+	}
+	return set, ds
+}
+
+// Check is what is wrong with the schemas of a source. All text in it is short and printable, as a stranger can have
+// written it.
+func Check(source Source) []diag.Diagnostic {
+	_, ds := readSource(source)
+	return ds
+}
+
+func readSource(source Source) (part, []diag.Diagnostic) {
+	files := source.Files()
+	if len(files) == 0 {
+		return part{}, nil
+	}
+	of := map[string]string{} // the file of each name
+	for _, f := range files {
+		name := strings.TrimSuffix(path.Base(f.Path), path.Ext(f.Path))
+		if of[name] != "" {
+			return part{}, []diag.Diagnostic{{Code: diag.CodeSchemaName, File: f.Path, Summary: fmt.Sprintf("the schema %q is in %s too", name, of[name]), Hint: "one of the two has to go"}}
+		}
+		of[name] = f.Path
+	}
+	p, ds := read(files, schema.SchemaPackage(source.Name()), path.Dir(files[0].Path))
+	for i := range ds {
+		ds[i].Summary, ds[i].Hint = gitsource.Quoted(ds[i].Summary), gitsource.Quoted(ds[i].Hint)
+	}
+	return p, ds
+}
+
+// own reads the project's own schemas. Without the directory there are none.
+func own(store repofs.Store) (part, []diag.Diagnostic) {
 	entries, err := store.ReadDir(schema.SchemasDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Set{}, nil
+		return part{}, nil
 	}
 	if err != nil {
-		return Set{}, []diag.Diagnostic{{Code: diag.CodeSchemaInvalid, File: schema.SchemasDir, Summary: "cannot read the directory with the schemas: " + err.Error(), Hint: "check that it is a directory that you may read"}}
+		return part{}, []diag.Diagnostic{{Code: diag.CodeSchemaInvalid, File: schema.SchemasDir, Summary: "cannot read the directory with the schemas: " + err.Error(), Hint: "check that it is a directory that you may read"}}
 	}
 	var ds []diag.Diagnostic
 	var files []openapi.SchemaFile
@@ -91,33 +170,39 @@ func Load(store repofs.Store) (Set, []diag.Diagnostic) {
 		files = append(files, openapi.SchemaFile{Path: file, Raw: raw})
 	}
 	if slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return !d.IsWarning() }) || len(files) == 0 {
-		return Set{}, ds
+		return part{}, ds
 	}
-	set, err := read(files)
+	p, wrong := read(files, apigen.SharedPackage, schema.SchemasDir)
+	return p, append(ds, wrong...)
+}
+
+// read reads files that are all in the directory dir, for a Go package of this name.
+func read(files []openapi.SchemaFile, name, dir string) (part, []diag.Diagnostic) {
+	p, err := readAll(files, name, dir)
 	var problems openapi.Problems
 	switch {
 	case errors.As(err, &problems):
-		return Set{}, append(ds, diagnostics(problems)...)
+		return part{}, diagnostics(problems)
 	case err != nil:
-		return Set{}, append(ds, diag.Diagnostic{Code: diag.CodeInternal, File: schema.SchemasDir, Summary: err.Error(), Hint: "this is an rdk bug: report it"})
+		return part{}, []diag.Diagnostic{{Code: diag.CodeInternal, File: dir, Summary: err.Error(), Hint: "this is an rdk bug: report it"}}
 	}
-	return set, ds
+	return p, nil
 }
 
-func read(files []openapi.SchemaFile) (Set, error) {
+func readAll(files []openapi.SchemaFile, name, dir string) (part, error) {
 	doc, err := openapi.ReadSchemas(files)
 	if err != nil {
-		return Set{}, err
+		return part{}, err
 	}
-	code, err := apigen.Schemas(doc)
+	code, err := apigen.Schemas(doc, name, dir)
 	if err != nil {
-		return Set{}, err
+		return part{}, err
 	}
 	checks, err := apigen.Checks(doc)
 	if err != nil {
-		return Set{}, err
+		return part{}, err
 	}
-	out := Set{doc, checks, map[string][]byte{}, map[string][]byte{}}
+	out := part{doc, checks, map[string][]byte{}, map[string][]byte{}}
 	for _, f := range files {
 		out.raw[f.Path] = f.Raw
 	}
@@ -143,60 +228,87 @@ func diagnostics(problems openapi.Problems) []diag.Diagnostic {
 	return out
 }
 
-// Names are the names of the schemas, sorted.
+// Names are the names of the schemas, sorted: the project's own first, and then those of each source.
 func (s Set) Names() []string {
-	if s.doc == nil {
+	var out []string
+	for _, source := range slices.Sorted(maps.Keys(s.parts)) {
+		out = append(out, s.NamesOf(source)...)
+	}
+	return out
+}
+
+// NamesOf are those of one source, or with "" the project's own.
+func (s Set) NamesOf(source string) []string {
+	p, ok := s.parts[source]
+	if !ok {
 		return nil
 	}
-	return slices.Sorted(maps.Keys(s.doc.Schemas))
+	out := slices.Sorted(maps.Keys(p.doc.Schemas))
+	if source != "" {
+		for i := range out {
+			out[i] = source + "/" + out[i]
+		}
+	}
+	return out
 }
 
 // Has reports whether there is a schema of this name.
-func (s Set) Has(name string) bool { return s.doc != nil && s.doc.Schemas[name] != nil }
+func (s Set) Has(name string) bool {
+	_, _, ok := s.find(name)
+	return ok
+}
 
 // File is where a schema is.
 func (s Set) File(name string) string {
-	if !s.Has(name) {
+	_, of, ok := s.find(name)
+	if !ok {
 		return ""
 	}
-	return s.doc.Schemas[name].At.File
+	return of.At.File
 }
 
-// GoFiles is the package with the types, by the files' names.
-func (s Set) GoFiles() map[string][]byte { return s.files }
-
-// Raw is the files of the schemas, as they are written, by their paths.
-func (s Set) Raw() map[string][]byte { return s.raw }
-
-// Classes is the data classifications that some schemas say they have, and what is in them, or those of every schema without
-// names.
-func (s Set) Classes(names ...string) openapi.Classes {
-	if len(names) == 0 {
-		names = s.Names()
-	}
-	var of []*openapi.Schema
-	for _, name := range names {
-		if s.Has(name) {
-			of = append(of, s.doc.Schemas[name])
+// GoFiles is the packages with the types, by the files' paths in the directory of the project's own.
+func (s Set) GoFiles() map[string][]byte {
+	out := map[string][]byte{}
+	for source, p := range s.parts {
+		for name, text := range p.files {
+			out[path.Join(source, name)] = text
 		}
 	}
-	if len(of) == 0 {
-		return nil
+	return out
+}
+
+// Raw is the files of the project's own schemas, as they are written, by their paths.
+func (s Set) Raw() map[string][]byte { return s.parts[""].raw }
+
+// Classes is the data classifications that some schemas say they have, and what is in them.
+func (s Set) Classes(names ...string) openapi.Classes {
+	in := map[string][]*openapi.Schema{}
+	for _, name := range names {
+		if _, of, ok := s.find(name); ok {
+			source, _ := split(name)
+			in[source] = append(in[source], of)
+		}
 	}
-	return s.doc.ClassesIn(of...)
+	var out openapi.Classes
+	for _, source := range slices.Sorted(maps.Keys(in)) {
+		out = append(out, s.parts[source].doc.ClassesIn(in[source]...)...)
+	}
+	return out
 }
 
 // CanBeNull reports whether null fits the schema as a whole.
 func (s Set) CanBeNull(name string) bool {
-	if !s.Has(name) {
+	p, of, ok := s.find(name)
+	if !ok {
 		return false
 	}
-	_, nullable := s.base(s.doc.Schemas[name])
+	_, nullable := p.base(of)
 	return nullable
 }
 
 // base is what a schema stands for, and whether it can be null.
-func (s Set) base(of *openapi.Schema) (b *openapi.Schema, nullable bool) {
+func (s part) base(of *openapi.Schema) (b *openapi.Schema, nullable bool) {
 	for of.Ref != "" {
 		nullable = nullable || of.Nullable
 		of = s.doc.Schemas[of.Ref]
@@ -212,15 +324,17 @@ func (s Set) ToldApart(names []string) (field string, values []string, ok bool) 
 		return "", nil, false
 	}
 	fixed := func(name, field string) *openapi.Schema {
-		b, _ := s.base(s.doc.Schemas[name])
+		in, of, _ := s.find(name)
+		b, _ := in.base(of)
 		for _, p := range b.Properties {
-			if v, nullable := s.base(p.Schema); p.Name == field && p.Required && v.Const && !nullable && v.Type != openapi.TypeNumber {
+			if v, nullable := in.base(p.Schema); p.Name == field && p.Required && v.Const && !nullable && v.Type != openapi.TypeNumber {
 				return v
 			}
 		}
 		return nil
 	}
-	first, _ := s.base(s.doc.Schemas[names[0]])
+	in, of, _ := s.find(names[0])
+	first, _ := in.base(of)
 	for _, p := range first.Properties {
 		var is []string
 		var typ openapi.Type

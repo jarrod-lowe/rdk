@@ -1,0 +1,14 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An email is in another mailbox
+x-rdk-data-classification: protected
+type: object
+required: [type, emailId, to]
+properties:
+  type:
+    const: email-moved
+    x-rdk-data-classification: internal
+  emailId:
+    type: string
+    x-rdk-data-classification: internal
+  to: { $ref: mailbox.yaml }
+  from: { $ref: mailbox.yaml } # optional, and the same type

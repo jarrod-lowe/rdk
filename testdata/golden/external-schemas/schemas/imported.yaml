@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: How many emails were sent to be indexed
+x-rdk-data-classification: internal
+type: object
+required: [emails]
+properties:
+  emails: { type: integer }

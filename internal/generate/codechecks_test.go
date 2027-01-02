@@ -74,9 +74,20 @@ func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 			t.Errorf("the README describes %s, which is not a check", n)
 		}
 	}
-	with := checksSection(environmentsOf(defs), []codecheck.Name{codecheck.GoTest}, false)
+	with := checksSection(environmentsOf(defs), []codecheck.Name{codecheck.GoTest}, "")
 	if !strings.Contains(with, "- `go-test`: ") {
 		t.Errorf("the section does not name go-test:\n%s", with)
+	}
+	source := func(kind string) parse.Definition {
+		return parse.Definition{Kind: kind, Name: kind, Attrs: map[string]any{"repository": "https://github.com/acme/x", "version": "v1.0.0"}}
+	}
+	for want, from := range map[string][]parse.Definition{"": nil, "schemas": {source("external-schemas")}, "policies and schemas": {source("external-schemas"), source("external-policies")}} {
+		if got := sharedKinds(from); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		if text := checksSection(environmentsOf(defs), nil, want); strings.Contains(text, "for the shared "+want+": it keeps") != (want != "") {
+			t.Errorf("the README says otherwise of %q:\n%s", want, text)
+		}
 	}
 	b, err := json.Marshal(codeChecks(nil))
 	if err != nil || string(b) != "[]" {
